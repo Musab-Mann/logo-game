@@ -20,7 +20,7 @@ So the Socket.IO server was replaced with:
 ## How the logos are made harder to guess
 
 - **Progressive reveal, done on the server.** The logo is hidden behind one of four effects that clears up as the
-  15-second timer runs down: *Pixelated*, *Scrambled tiles*, *Extreme close-up* (zoomed into one random spot) and
+  10-second timer runs down: *Pixelated*, *Scrambled tiles*, *Extreme close-up* (zoomed into one random spot) and
   *Blurry shadow* (a blurred, rotated silhouette). Colour (a big clue) stays grey until late. The server renders each
   question as 12 hidden pictures (`src/server/obscure.ts`, using `sharp`) and hands out each one only when its moment
   has come; the clean logo is only served from the reveal on. So there is no clean picture to find in the page or by

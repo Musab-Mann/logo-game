@@ -101,11 +101,16 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   let pauseChecked = false, imgChecked = false, answerCheck = false;
   const answerOrder: string[] = [];
   const t0 = Date.now();
+  // Time limit from the server's own timings (a live game with 10 s questions takes minutes, a test run seconds).
+  let qMs = 0, rMs = 0;
   for (;;) {
     s = (await getState(code)).state;
     if (s.phase === 'finished') break;
+    if (s.phase === 'question' && !s.paused) qMs = Math.max(qMs, s.durationMs);
+    if (s.phase === 'reveal') rMs = Math.max(rMs, s.durationMs);
     if (s.phase === 'reveal' && s.question && typeof s.correctIndex === 'number') answerOrder[s.qIndex] = s.question.options[s.correctIndex];
-    if (Date.now() - t0 > 180_000) { check('game finished in time', false, 'timeout'); break; }
+    const limit = Math.max(180_000, 20 * (qMs + (rMs || qMs)) * 1.25 + 60_000);
+    if (Date.now() - t0 > limit) { check('game finished in time', false, `timeout after ${Math.round(limit / 1000)} s`); break; }
     if (!imgChecked && s.phase === 'question' && s.qIndex === 2 && s.endsAt - s.serverTime > s.durationMs * 0.6) {
       imgChecked = true;
       const clean = await status(`/img/3?c=${code}`), step0 = await status(`/img/3?c=${code}&f=0`), lastStep = await status(`/img/3?c=${code}&f=11`);
@@ -132,9 +137,12 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
       const p1 = (await getState(code)).state; await sleep(300); const p2 = (await getState(code)).state;
       const blocked = await (await fetch(base + '/api/player/answer', { method: 'POST', headers: H, body: JSON.stringify({ session: code, token: bots[1].token, qIndex: 4, choice: 0 }) })).json();
       check('pause freezes the countdown and blocks answers', p1.paused && p2.paused && Math.abs((p1.endsAt - p1.serverTime) - (p2.endsAt - p2.serverTime)) < 5 && blocked.ok === false);
+      const tResume = Date.now();
       await hostAct(code, 'resume');
       const after = (await getState(code)).state;
-      check('resume continues with the remaining time', !after.paused && Math.abs((after.endsAt - after.serverTime) - (p1.endsAt - p1.serverTime)) < 150, `(${p1.endsAt - p1.serverTime}ms -> ${after.endsAt - after.serverTime}ms)`);
+      // The clock runs again from the moment of resuming, so allow the network time of the two requests.
+      const lag = Date.now() - tResume, lost = (p1.endsAt - p1.serverTime) - (after.endsAt - after.serverTime);
+      check('resume continues with the remaining time', !after.paused && lost > -150 && lost < 150 + lag, `(${p1.endsAt - p1.serverTime}ms -> ${after.endsAt - after.serverTime}ms, ${lag}ms of requests)`);
     }
     await sleep(120);
   }

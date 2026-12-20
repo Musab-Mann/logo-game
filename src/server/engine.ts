@@ -6,7 +6,7 @@ import { pointsAt } from '../scoring';
 import { FRAME_STEPS } from '../frames';
 
 export const TOTAL = LOGO_MANIFEST.length; // 20
-export const QUESTION_MS = Number(process.env.QUESTION_MS) || 15_000; // env override exists only for automated tests
+export const QUESTION_MS = Number(process.env.QUESTION_MS) || 10_000; // env override exists only for automated tests
 export const REVEAL_MS = Number(process.env.REVEAL_MS) || 5_000;
 export const CYCLE_MS = QUESTION_MS + REVEAL_MS;
 export const MAX_PLAYERS = 150;

@@ -3,6 +3,7 @@
 import { LOGO_MANIFEST } from './logo-manifest';
 import type { Effect, Phase } from '../types';
 import { pointsAt } from '../scoring';
+import { FRAME_STEPS } from '../frames';
 
 export const TOTAL = LOGO_MANIFEST.length; // 20
 export const QUESTION_MS = Number(process.env.QUESTION_MS) || 15_000; // env override exists only for automated tests
@@ -124,9 +125,26 @@ export function uniqueName(n: string, taken: string[]) {
   for (let i = 2; ; i++) { const c = `${n.slice(0, 17)} ${i}`; if (!t.has(c.toLowerCase())) return c; }
 }
 
-/** Players may only download the picture of the current / already played questions (plus preloading the next one).
- *  `n` is the question number (1-based), not the logo number: the logo order is shuffled every game. */
-export function imageAllowed(tl: Timeline, n: number) {
-  return (tl.phase !== 'lobby' && n - 1 <= tl.qIndex) ||
-    (tl.phase === 'reveal' && n - 1 === tl.qIndex + 1);
+/** The hidden step showing right now for the question on screen: 0 at the start, FRAME_STEPS - 1 near the end. */
+export function currentStep(tl: Timeline) {
+  if (tl.phase !== 'question') return FRAME_STEPS - 1;
+  const elapsed = QUESTION_MS - tl.remainingMs; // frozen while paused
+  return Math.min(FRAME_STEPS - 1, Math.max(0, Math.floor((elapsed * FRAME_STEPS) / QUESTION_MS)));
+}
+
+// Picture rules. `n` is the question number (1-based), not the logo number: the logo order is shuffled every game.
+/** Hidden step `step` of question n: once its moment has come (and for questions already played). During a reveal
+ *  the first, most hidden step of the next question may be preloaded. */
+export function frameAllowed(tl: Timeline, n: number, step: number) {
+  const q = n - 1;
+  if (!Number.isInteger(step) || step < 0 || step >= FRAME_STEPS || tl.phase === 'lobby') return false;
+  if (tl.phase === 'finished' || q < tl.qIndex) return true;
+  if (q === tl.qIndex) return tl.phase === 'reveal' || step <= currentStep(tl);
+  return tl.phase === 'reveal' && q === tl.qIndex + 1 && step === 0;
+}
+/** The clean logo of question n: only from its reveal on. */
+export function cleanAllowed(tl: Timeline, n: number) {
+  const q = n - 1;
+  if (tl.phase === 'lobby') return false;
+  return tl.phase === 'finished' || q < tl.qIndex || (q === tl.qIndex && tl.phase === 'reveal');
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Effect, LogoSlot } from './types';
 import { getHostKey, withKey } from './lib';
-import LogoCanvas, { EFFECT_NAMES } from './LogoCanvas';
+import { EFFECT_NAMES, FRAME_STEPS } from './frames';
 
 const sel = 'rounded-lg border border-white/20 bg-black/40 px-3 py-1.5';
 
@@ -59,7 +59,7 @@ export default function Admin() {
             </div>
             <div className="grid aspect-square place-items-center overflow-hidden rounded-xl bg-black/30">
               {s.url && effect !== 'none'
-                ? <div className="h-full w-full bg-white"><LogoCanvas src={withKey(s.url)} effect={effect} seed={s.index * 7919} progress={() => at / 100} revealed={false} /></div>
+                ? <img src={`/img/${s.index}?f=${Math.min(FRAME_STEPS - 1, Math.floor((at / 100) * FRAME_STEPS))}&e=${effect}&s=${s.index * 7919}&k=${encodeURIComponent(getHostKey())}`} alt="" className="h-full w-full bg-white object-contain" />
                 : s.url
                 ? <img src={withKey(s.url)} alt={s.expected} className="max-h-full max-w-full object-contain" />
                 : <div className="p-4 text-center text-amber-200">⚠ Missing<br /><span className="text-sm">Add <b>{s.expected}</b><br />(.png, .jpg or .webp)</span></div>}

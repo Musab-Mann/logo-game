@@ -10,7 +10,7 @@ export interface PublicQuestion {
   index: number; imageUrl: string | null;
   /** Only set when the picture is missing on the server (so the host can fix it). Never names an existing logo. */
   imageFile: string | null;
-  options: string[]; effect: Effect; seed: number;
+  options: string[]; effect: Effect;
 }
 export interface GameState {
   serverTime: number; phase: Phase; paused: boolean; qIndex: number; total: number;

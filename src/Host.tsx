@@ -129,7 +129,7 @@ function QuestionView({ st }: { st: GameState }) {
   const reveal = st.phase === 'reveal';
   const [bad, setBad] = useState(false);
   useEffect(() => setBad(false), [q.imageUrl]);
-  useEffect(() => { if (st.nextImageUrl) new Image().src = withKey(st.nextImageUrl); }, [st.nextImageUrl]);
+  useEffect(() => { if (st.nextImageUrl) new Image().src = withKey(`${st.nextImageUrl}&f=0`); }, [st.nextImageUrl]); // first hidden step of the next question
   return (
     <Backdrop className="flex h-full w-full flex-col gap-[2vh] p-[2.2vw]">
       <div className="flex items-center justify-between">
@@ -150,7 +150,7 @@ function QuestionView({ st }: { st: GameState }) {
               <div className="relative" style={{ height: '50vh', maxWidth: '100%', aspectRatio: '1 / 0.82' }}>
                 <div className="logo-halo" />
                 <div className="logo-card h-full w-full p-[1.6vh]">
-                  <LogoCanvas key={q.imageUrl} src={withKey(q.imageUrl)} effect={q.effect} seed={q.seed}
+                  <LogoCanvas key={q.imageUrl} src={withKey(q.imageUrl)}
                     progress={() => questionProgress(st)} revealed={reveal} onError={() => setBad(true)} />
                 </div>
                 {!reveal && <div className="absolute -top-[4.6vh] left-0 rounded-full bg-white/10 px-[1.2vw] py-[.5vh] text-[2vh] font-bold text-white/75">{EFFECT_NAMES[q.effect]}</div>}
@@ -255,7 +255,7 @@ function Controls({ st, act }: { st: GameState; act: Act }) {
   const warn = 'flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-bold text-white';
   const live = st.phase === 'question' || st.phase === 'reveal';
   return (
-    <div className={`fixed bottom-3 left-1/2 z-50 flex -translate-x-1/2 flex-wrap justify-center gap-2 rounded-2xl bg-[#050816]/70 p-2 backdrop-blur transition-opacity duration-300 hover:opacity-100 ${armed ? 'opacity-100' : 'opacity-20'}`}>
+    <div className={`fixed bottom-3 left-1/2 z-50 flex w-max max-w-[96vw] -translate-x-1/2 flex-wrap justify-center gap-2 rounded-2xl bg-[#050816]/70 p-2 backdrop-blur transition-opacity duration-300 hover:opacity-100 ${armed ? 'opacity-100' : 'opacity-20'}`}>
       {live && (st.paused
         ? <button className={btn} onClick={() => act('resume')}><Icon name="play" className="h-4 w-4" fill />Resume</button>
         : <button className={btn} onClick={() => act('pause')}><Icon name="pause" className="h-4 w-4" fill />Pause</button>)}

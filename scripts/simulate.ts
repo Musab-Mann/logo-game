@@ -15,6 +15,7 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   const getState = async (code: string, token?: string) =>
     (await (await fetch(`${base}/api/state?code=${code}`, { cache: 'no-store', headers: token ? { 'x-player-token': token } : {} })).json()) as any;
   const status = async (p: string) => (await fetch(base + p)).status;
+  const contentType = async (p: string) => (await fetch(base + p)).headers.get('content-type') ?? '';
 
   // ---- host access ----
   check('host endpoint rejects a missing/wrong key', (await host('/api/host/info', {}, '')).status === 401 && (await host('/api/host/info', {}, 'wrong')).status === 401);
@@ -49,7 +50,9 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
 
   // ---- picture access ----
   check('lobby: no picture can be downloaded before the game starts', (await status(`/img/1?c=${code}`)) === 404 && (await status(`/img/2?c=${code}`)) === 404);
-  check('pictures need a game code (or the host key)', (await status('/img/1')) === 404 && (await status(`/img/7?k=${hostKey}`)) === 200);
+  check('pictures need a game code (or the host key)', (await status('/img/1')) === 404 && (await status(`/img/1?f=0`)) === 404 && (await status(`/img/7?k=${hostKey}`)) === 200);
+  check('lobby: not even the hidden first step can be downloaded', (await status(`/img/1?c=${code}&f=0`)) === 404);
+  check('host preview renders a hidden frame as a JPEG', (await contentType(`/img/7?k=${hostKey}&f=3&e=tiles&s=42`)) === 'image/jpeg');
 
   // ---- play ----
   const late: Bot = { i: 999, token: rtoken(), id: '', name: '', lastQ: -1, score: 0, bad: 0, leaks: 0, scoredQ: -1, seen: new Map(), answers: new Map() };
@@ -103,18 +106,22 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
     if (s.phase === 'finished') break;
     if (s.phase === 'reveal' && s.question && typeof s.correctIndex === 'number') answerOrder[s.qIndex] = s.question.options[s.correctIndex];
     if (Date.now() - t0 > 180_000) { check('game finished in time', false, 'timeout'); break; }
-    if (!imgChecked && s.phase === 'question' && s.qIndex === 2) {
+    if (!imgChecked && s.phase === 'question' && s.qIndex === 2 && s.endsAt - s.serverTime > s.durationMs * 0.6) {
       imgChecked = true;
-      const cur = await status(`/img/3?c=${code}`), past = await status(`/img/1?c=${code}`), future = await status(`/img/6?c=${code}`);
-      check('question 3: current + past pictures load, future ones are hidden', cur === 200 && past === 200 && future === 404, `(${cur}/${past}/${future})`);
+      const clean = await status(`/img/3?c=${code}`), step0 = await status(`/img/3?c=${code}&f=0`), lastStep = await status(`/img/3?c=${code}&f=11`);
+      const past = await status(`/img/1?c=${code}`), future = await status(`/img/6?c=${code}&f=0`), junk = await status(`/img/3?c=${code}&f=99`);
+      check('question 3 (early): clean picture refused, only steps that are due load', clean === 404 && step0 === 200 && lastStep === 404 && junk === 404, `(clean ${clean}, step0 ${step0}, step11 ${lastStep})`);
+      check('question 3: past pictures load clean, future questions are hidden', past === 200 && future === 404, `(${past}/${future})`);
+      check('hidden steps are JPEG images', (await contentType(`/img/3?c=${code}&f=0`)) === 'image/jpeg');
       check('state carries neutral picture URL (no file name / answer leak)', /^\/img\/3\?c=[A-Z0-9]+&v=[0-9a-f]{8}$/.test(s.question.imageUrl), s.question.imageUrl);
       check('state never contains the correct answer during a question', s.correctIndex === null && !JSON.stringify(s).includes('questions'));
       check('state never names the logo file during a question', !/\d\d-[a-z]+\.(png|jpe?g|webp)/i.test(JSON.stringify(s)) && s.question.imageFile === null);
-      check('question carries the hiding effect for the screens', ['pixel', 'tiles', 'zoom', 'silhouette'].includes(s.question.effect) && Number.isInteger(s.question.seed));
+      check('question names its hiding effect (the server does the hiding)', ['pixel', 'tiles', 'zoom', 'silhouette'].includes(s.question.effect));
     }
     if (!answerCheck && s.phase === 'reveal' && s.qIndex === 1) {
       answerCheck = true;
-      check('reveal: next picture can be preloaded', (await status(`/img/3?c=${code}`)) === 200 && s.nextImageUrl?.startsWith('/img/3?'));
+      check('reveal: the clean logo is shown, the next question only as its first hidden step',
+        (await status(`/img/2?c=${code}`)) === 200 && (await status(`/img/3?c=${code}&f=0`)) === 200 && (await status(`/img/3?c=${code}`)) === 404 && (await status(`/img/3?c=${code}&f=1`)) === 404 && s.nextImageUrl?.startsWith('/img/3?'));
       check('reveal exposes the correct answer', typeof s.correctIndex === 'number');
     }
     if (!pauseChecked && s.phase === 'question' && s.qIndex === 4 && s.durationMs - (s.endsAt - Date.now()) > 400) {

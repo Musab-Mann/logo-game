@@ -141,7 +141,7 @@ export default function Player() {
   // new question: reset local selection, remember the rank we started this question with
   useEffect(() => { setPending(null); setLockedWorth(null); setImgBad(false); setPrevRank(rankRef.current); }, [qi]);
   // preload the next picture during the reveal so it appears instantly
-  useEffect(() => { if (st?.nextImageUrl) new Image().src = st.nextImageUrl; }, [st?.nextImageUrl]);
+  useEffect(() => { if (st?.nextImageUrl) new Image().src = `${st.nextImageUrl}&f=0`; }, [st?.nextImageUrl]); // first hidden step of the next question
 
   useEffect(() => {
     if (st?.phase === 'finished' && !fired.current && row && row.rank <= 3) { fired.current = true; fireConfetti(6000); }
@@ -289,7 +289,7 @@ export default function Player() {
           <div className="relative" style={{ height: 'clamp(120px, 30dvh, 300px)', maxWidth: '94%', aspectRatio: '1 / 0.82' }}>
             <div className="logo-halo" style={{ filter: 'blur(14px)' }} />
             <div className="logo-card h-full w-full p-2" style={{ borderRadius: 22 }}>
-              <LogoCanvas key={q.imageUrl} src={q.imageUrl} effect={q.effect} seed={q.seed}
+              <LogoCanvas key={q.imageUrl} src={q.imageUrl}
                 progress={() => questionProgress(st)} revealed={reveal} onError={() => setImgBad(true)} />
             </div>
           </div>

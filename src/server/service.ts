@@ -3,11 +3,11 @@ import QRCode from 'qrcode';
 import { getDb, type Db, type GameRow } from './db';
 import { LOGO_MANIFEST } from './logo-manifest';
 import {
-  TOTAL, MAX_PLAYERS, CONNECTED_WINDOW_MS, buildQuestions, cleanName, imageAllowed, pointsFor, rankRows, timeline, uniqueName,
+  TOTAL, MAX_PLAYERS, CONNECTED_WINDOW_MS, buildQuestions, cleanAllowed, cleanName, frameAllowed, pointsFor, rankRows, timeline, uniqueName,
   type QData, type Timeline,
 } from './engine';
 import { broadcastRefresh } from './realtime';
-import type { AnswerResult, GameState, HostInfo, LogoSlot } from '../types';
+import type { AnswerResult, Effect, GameState, HostInfo, LogoSlot } from '../types';
 
 export interface Ctx { db: Db; now: () => number; rnd: (n: number) => number }
 export async function makeCtx(): Promise<Ctx> { return { db: await getDb(), now: () => Date.now(), rnd: (n) => crypto.randomInt(n) }; }
@@ -29,7 +29,7 @@ const publicQuestion = (game: GameRow, qIndex: number, q: QData) => {
   const l = LOGO_MANIFEST[logoOf(game, qIndex)];
   return {
     index: qIndex, imageUrl: imgUrl(game, qIndex), imageFile: l?.file ? null : (l?.expected ?? null), options: q.options,
-    effect: q.effect ?? 'pixel', seed: q.seed ?? qIndex + 1,
+    effect: q.effect ?? 'pixel',
   };
 };
 
@@ -217,14 +217,30 @@ export async function hostAction(ctx: Ctx, code: unknown, action: unknown) {
 }
 
 // ------------------------------------------------------------------ images
-/** File behind /img/N (N = question number in this game), or null when this caller may not see it yet.
- *  The host may load any picture; without a game code the host gets logo number N (admin / tests). */
-export async function imageFor(ctx: Ctx, code: unknown, n: number, isHost: boolean): Promise<string | null> {
+export type ImageRequest =
+  | { file: string; clean: true }
+  | { file: string; clean: false; effect: Effect; seed: number; step: number };
+const EFFECTS_OK: Effect[] = ['pixel', 'tiles', 'zoom', 'silhouette'];
+/** What /img/N may show this caller (N = question number in this game), or null when it is not allowed yet.
+ *  `step` = a hidden step (0..FRAME_STEPS-1), or null for the clean logo. The host may load anything; without a
+ *  game code the host gets logo number N, with the effect/seed given in the URL (admin preview, tests). */
+export async function imageFor(ctx: Ctx, input: { code: unknown; n: number; step: number | null; isHost: boolean; effect?: unknown; seed?: unknown }): Promise<ImageRequest | null> {
+  const { n, step, isHost } = input;
   if (!Number.isInteger(n) || n < 1 || n > TOTAL) return null;
-  const game = validCode(code) ? await ctx.db.getGameByCode(code) : null;
-  if (!game) return isHost ? (LOGO_MANIFEST[n - 1]?.file ?? null) : null;
-  if (!isHost && (game.status === 'closed' || !imageAllowed(timeline(game, ctx.now()), n))) return null;
-  return LOGO_MANIFEST[logoOf(game, n - 1)]?.file ?? null;
+  const game = validCode(input.code) ? await ctx.db.getGameByCode(input.code) : null;
+  if (!game) {
+    const file = isHost ? LOGO_MANIFEST[n - 1]?.file : null;
+    if (!file) return null;
+    if (step == null) return { file, clean: true };
+    const effect = EFFECTS_OK.includes(input.effect as Effect) ? (input.effect as Effect) : 'pixel';
+    return { file, clean: false, effect, seed: Number(input.seed) || n, step };
+  }
+  const tl = timeline(game, ctx.now());
+  if (!isHost && (game.status === 'closed' || !(step == null ? cleanAllowed(tl, n) : frameAllowed(tl, n, step)))) return null;
+  const file = LOGO_MANIFEST[logoOf(game, n - 1)]?.file;
+  if (!file) return null;
+  const q = game.questions?.[n - 1];
+  return step == null ? { file, clean: true } : { file, clean: false, effect: q?.effect ?? 'pixel', seed: q?.seed ?? n, step };
 }
 export const adminLogos = (): LogoSlot[] => LOGO_MANIFEST.map((l) => ({
   index: l.index, expected: l.expected, displayName: l.displayName, file: l.file, v: l.v,

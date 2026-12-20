@@ -77,6 +77,8 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
             const r: any = await (await fetch(base + '/api/player/answer', { method: 'POST', headers: H, body: JSON.stringify({ session: code, token: b.token, qIndex: q, choice }) })).json().catch(() => ({}));
             if (!r.ok) return;
             const x = r.result; b.answers.set(q, x);
+            const rj: any = await joinReq(b).catch(() => null); // re-joining must not reveal the result through the score
+            if (rj?.ok && rj.answered && !rj.answered.revealed && rj.score !== b.score) b.leaks++;
             if (x.revealed || x.correct !== undefined || x.correctIndex !== undefined || x.points !== undefined || x.choice !== choice) b.leaks++;
             const r2: any = await (await fetch(base + '/api/player/answer', { method: 'POST', headers: H, body: JSON.stringify({ session: code, token: b.token, qIndex: q, choice: (x.choice + 1) % 4 }) })).json().catch(() => ({}));
             if (r2.ok && r2.result.choice !== x.choice) b.bad++; // answers must stay locked

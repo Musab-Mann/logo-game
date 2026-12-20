@@ -18,11 +18,12 @@ const validCode = (c: unknown): c is string => typeof c === 'string' && /^[A-Z0-
 const tokenOk = (t: unknown): t is string => typeof t === 'string' && t.length >= 16 && t.length <= 64;
 /** Which logo a question shows. Old saved games (no `logo` field) used the fixed manifest order. */
 const logoOf = (game: GameRow, qIndex: number) => game.questions?.[qIndex]?.logo ?? qIndex;
-/** Picture URL by question number. `v` busts caches when the file changes but is mixed with the game code and question
- *  number, so it cannot be learnt once and recognised in a later game. */
+/** Picture URL by question number. `v` busts caches when the file changes. It is mixed with the game's internal id,
+ *  a random UUID that never leaves the server: the file fingerprints are public (logo-manifest.ts is in the repo), so
+ *  mixing in only public values would let anyone work out which logo a URL points to. */
 const imgUrl = (game: GameRow, qIndex: number) => {
   const l = LOGO_MANIFEST[logoOf(game, qIndex)];
-  return l?.file ? `/img/${qIndex + 1}?c=${game.code}&v=${sha(`${game.code}:${qIndex}:${l.v}`).slice(0, 8)}` : null;
+  return l?.file ? `/img/${qIndex + 1}?c=${game.code}&v=${sha(`${game.id}:${qIndex}:${l.v}`).slice(0, 8)}` : null;
 };
 const publicQuestion = (game: GameRow, qIndex: number, q: QData) => {
   const l = LOGO_MANIFEST[logoOf(game, qIndex)];
@@ -131,7 +132,9 @@ export async function join(ctx: Ctx, input: { session?: unknown; token?: unknown
     await ctx.db.touchPlayer(p.id, ctx.now());
   }
   const answered = await resultFor(ctx, game, p.id, tl);
-  const score = (await ctx.db.getPlayerAnswers(p.id)).reduce((s, a) => s + a.points, 0);
+  // Same cut-off as the leaderboard: during a question its points are not counted yet, or a jump in the score would
+  // tell the player whether their answer was right before the reveal.
+  const score = (await ctx.db.getPlayerAnswers(p.id)).filter((a) => a.qIndex < tl.boardUpto).reduce((s, a) => s + a.points, 0);
   return { ok: true as const, id: p.publicId, name: p.name, score, answered };
 }
 

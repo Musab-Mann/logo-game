@@ -12,7 +12,8 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   const host = (path: string, body: any = {}, key = hostKey) =>
     fetch(base + path, { method: 'POST', headers: { ...H, 'x-host-key': key }, body: JSON.stringify(body) });
   const hostAct = async (code: string, action: string) => (await host('/api/host/action', { code, action })).json();
-  const getState = async (code: string) => (await (await fetch(`${base}/api/state?code=${code}`, { cache: 'no-store' })).json()) as any;
+  const getState = async (code: string, token?: string) =>
+    (await (await fetch(`${base}/api/state?code=${code}`, { cache: 'no-store', headers: token ? { 'x-player-token': token } : {} })).json()) as any;
   const status = async (p: string) => (await fetch(base + p)).status;
 
   // ---- host access ----
@@ -27,12 +28,12 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
     (await (await fetch(`${base}/api/session/${code}`)).json()).valid === true && (await (await fetch(`${base}/api/session/ZZZZZZ`)).json()).valid === false);
 
   // ---- joining ----
-  interface Bot { i: number; token: string; id: string; name: string; lastQ: number; score: number; bad: number; seen: Map<number, { endsAt: number; opts: string }>; answers: Map<number, any> }
+  interface Bot { i: number; token: string; id: string; name: string; lastQ: number; score: number; bad: number; leaks: number; scoredQ: number; seen: Map<number, { endsAt: number; opts: string }>; answers: Map<number, any> }
   const rtoken = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
   const bots: Bot[] = [];
   const joinReq = (b: Bot, name?: string, session = code) => fetch(base + '/api/player/join', { method: 'POST', headers: H, body: JSON.stringify({ session, token: b.token, name }) }).then((r) => r.json()) as Promise<any>;
   await Promise.all(Array.from({ length: N }, async (_, i) => {
-    const b: Bot = { i, token: rtoken(), id: '', name: '', lastQ: -1, score: 0, bad: 0, seen: new Map(), answers: new Map() };
+    const b: Bot = { i, token: rtoken(), id: '', name: '', lastQ: -1, score: 0, bad: 0, leaks: 0, scoredQ: -1, seen: new Map(), answers: new Map() };
     const r = await joinReq(b, i < 3 ? 'Sam' : `Bot${String(i).padStart(2, '0')}`);
     if (r.ok) { b.id = r.id; b.name = r.name; }
     bots.push(b);
@@ -47,17 +48,25 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   check('rejoining with the same secret token keeps the same identity', rejoin.ok && rejoin.id === bots[0].id);
 
   // ---- picture access ----
-  check('lobby: picture 1 can be preloaded, picture 2 is hidden', (await status(`/img/1?c=${code}`)) === 200 && (await status(`/img/2?c=${code}`)) === 404);
+  check('lobby: no picture can be downloaded before the game starts', (await status(`/img/1?c=${code}`)) === 404 && (await status(`/img/2?c=${code}`)) === 404);
   check('pictures need a game code (or the host key)', (await status('/img/1')) === 404 && (await status(`/img/7?k=${hostKey}`)) === 200);
 
   // ---- play ----
-  const late: Bot = { i: 999, token: rtoken(), id: '', name: '', lastQ: -1, score: 0, bad: 0, seen: new Map(), answers: new Map() };
+  const late: Bot = { i: 999, token: rtoken(), id: '', name: '', lastQ: -1, score: 0, bad: 0, leaks: 0, scoredQ: -1, seen: new Map(), answers: new Map() };
   let stop = false;
   const botLoop = async (b: Bot) => {
     while (!stop) {
       let st: any;
-      try { st = (await getState(code)).state; } catch { await sleep(300); continue; }
+      try { st = (await getState(code, b.token)).state; } catch { await sleep(300); continue; }
       if (!st) break;
+      // the result (right/wrong, points, total) arrives with the state at the reveal
+      const y = st.you;
+      if (st.phase === 'reveal' && y && y.revealed && y.qIndex !== b.scoredQ) {
+        b.scoredQ = y.qIndex;
+        if (!(y.correct ? y.points >= 50 && y.points <= 200 : y.points === 0) || y.totalScore < b.score || y.correctIndex !== st.correctIndex) b.bad++;
+        b.score = y.totalScore;
+      }
+      if (st.phase === 'question' && y && (y.revealed || y.correct !== undefined || y.points !== undefined)) b.leaks++;
       if (st.phase === 'question' && st.question && st.question.index !== b.lastQ) {
         const q = st.question.index; b.lastQ = q;
         b.seen.set(q, { endsAt: st.endsAt, opts: st.question.options.join('|') });
@@ -68,8 +77,7 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
             const r: any = await (await fetch(base + '/api/player/answer', { method: 'POST', headers: H, body: JSON.stringify({ session: code, token: b.token, qIndex: q, choice }) })).json().catch(() => ({}));
             if (!r.ok) return;
             const x = r.result; b.answers.set(q, x);
-            if (!(x.correct ? x.points >= 100 && x.points <= 150 : x.points === 0) || x.totalScore < b.score) b.bad++;
-            b.score = x.totalScore;
+            if (x.revealed || x.correct !== undefined || x.correctIndex !== undefined || x.points !== undefined || x.choice !== choice) b.leaks++;
             const r2: any = await (await fetch(base + '/api/player/answer', { method: 'POST', headers: H, body: JSON.stringify({ session: code, token: b.token, qIndex: q, choice: (x.choice + 1) % 4 }) })).json().catch(() => ({}));
             if (r2.ok && r2.result.choice !== x.choice) b.bad++; // answers must stay locked
           }, delay);
@@ -86,10 +94,12 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   check('joining is locked after the game starts', (await joinReq(late, 'Late')).error === 'locked');
 
   let pauseChecked = false, imgChecked = false, answerCheck = false;
+  const answerOrder: string[] = [];
   const t0 = Date.now();
   for (;;) {
     s = (await getState(code)).state;
     if (s.phase === 'finished') break;
+    if (s.phase === 'reveal' && s.question && typeof s.correctIndex === 'number') answerOrder[s.qIndex] = s.question.options[s.correctIndex];
     if (Date.now() - t0 > 180_000) { check('game finished in time', false, 'timeout'); break; }
     if (!imgChecked && s.phase === 'question' && s.qIndex === 2) {
       imgChecked = true;
@@ -97,6 +107,8 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
       check('question 3: current + past pictures load, future ones are hidden', cur === 200 && past === 200 && future === 404, `(${cur}/${past}/${future})`);
       check('state carries neutral picture URL (no file name / answer leak)', /^\/img\/3\?c=[A-Z0-9]+&v=[0-9a-f]{8}$/.test(s.question.imageUrl), s.question.imageUrl);
       check('state never contains the correct answer during a question', s.correctIndex === null && !JSON.stringify(s).includes('questions'));
+      check('state never names the logo file during a question', !/\d\d-[a-z]+\.(png|jpe?g|webp)/i.test(JSON.stringify(s)) && s.question.imageFile === null);
+      check('question carries the hiding effect for the screens', ['pixel', 'tiles', 'zoom', 'silhouette'].includes(s.question.effect) && Number.isInteger(s.question.seed));
     }
     if (!answerCheck && s.phase === 'reveal' && s.qIndex === 1) {
       answerCheck = true;
@@ -128,7 +140,14 @@ export async function run(base: string, hostKey: string, N = 70, log: (s: string
   }
   check('all players saw all 20 questions with the identical server end-time', syncOk);
   check('all players saw identical answer options per question', optsOk);
-  check('scoring consistent: 100-150 correct, 0 wrong, answers locked', bots.every((b) => b.bad === 0), `(${bots.reduce((a, b) => a + b.bad, 0)} problems)`);
+  check('scoring consistent: 50-200 correct (falls over time), 0 wrong, answers locked', bots.every((b) => b.bad === 0), `(${bots.reduce((a, b) => a + b.bad, 0)} problems)`);
+  check('right/wrong stays secret until the reveal', bots.every((b) => b.leaks === 0), `(${bots.reduce((a, b) => a + b.leaks, 0)} leaks)`);
+  const known = new Set(logos.map((l) => l.displayName));
+  const allOpts = new Set<string>(); bots.forEach((b) => b.seen.forEach((v) => v.opts.split('|').forEach((o) => allOpts.add(o))));
+  check('wrong options include look-alike names that are not in the game', [...allOpts].some((o) => !known.has(o)));
+  const seenAt = answerOrder.map((n, i) => [n, i] as const).filter(([n]) => n);
+  const moved = seenAt.filter(([n, i]) => n !== logos[i]?.displayName).length;
+  check('logo order is shuffled (not the file order)', seenAt.length >= 15 && moved >= 10, `(${moved}/${seenAt.length} moved; starts ${seenAt.slice(0, 4).map(([n]) => n).join(', ')}…)`);
   s = (await getState(code)).state;
   const board = s.board as any[];
   check('final leaderboard sorted descending and complete', s.phase === 'finished' && board.length === N && board.every((r, i) => i === 0 || board[i - 1].score >= r.score));

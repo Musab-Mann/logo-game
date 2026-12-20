@@ -1,16 +1,20 @@
 // Pure game rules. No I/O. On Vercel there are no long-running timers, so the phase of a game is a pure function of
 // (stored timestamps, current time). Every device and every serverless call therefore agrees on what is happening.
 import { LOGO_MANIFEST } from './logo-manifest';
-import type { Phase } from '../types';
+import type { Effect, Phase } from '../types';
+import { pointsAt } from '../scoring';
 
 export const TOTAL = LOGO_MANIFEST.length; // 20
-export const QUESTION_MS = Number(process.env.QUESTION_MS) || 10_000; // env override exists only for automated tests
+export const QUESTION_MS = Number(process.env.QUESTION_MS) || 15_000; // env override exists only for automated tests
 export const REVEAL_MS = Number(process.env.REVEAL_MS) || 5_000;
 export const CYCLE_MS = QUESTION_MS + REVEAL_MS;
 export const MAX_PLAYERS = 150;
 export const CONNECTED_WINDOW_MS = 25_000;
 
-export interface QData { options: string[]; correctIndex: number }
+/** One question. `logo` is the index in LOGO_MANIFEST (the order is shuffled every game). Games saved before this
+ *  field existed have no `logo`/`effect`/`seed`; readers fall back to the old fixed order and defaults. */
+export interface QData { options: string[]; correctIndex: number; logo?: number; effect?: Effect; seed?: number }
+export const EFFECTS: Effect[] = ['pixel', 'tiles', 'zoom', 'silhouette'];
 export type GameStatus = 'lobby' | 'running' | 'finished' | 'closed';
 export interface TimelineInput { status: GameStatus; startedAtMs: number | null; pausedAtMs: number | null; pausedTotalMs: number }
 export interface Timeline {
@@ -39,9 +43,9 @@ export function timeline(g: TimelineInput, now: number): Timeline {
   };
 }
 
-/** 100 points for a correct answer + up to 50 speed bonus. Wrong or no answer = 0. */
-export const pointsFor = (correct: boolean, remainingMs: number) =>
-  correct ? 100 + Math.round(50 * Math.min(1, Math.max(0, remainingMs) / QUESTION_MS)) : 0;
+/** Correct: 200 points at the start, falling to 50 at the last second (see scoring.ts). Wrong or no answer = 0.
+ *  Waiting for a clearer picture is safe but cheap; recognising the logo early is what wins. */
+export const pointsFor = (correct: boolean, remainingMs: number) => (correct ? pointsAt(remainingMs / QUESTION_MS) : 0);
 
 export const shuffle = <T,>(arr: T[], rnd: (n: number) => number): T[] => {
   const a = [...arr];
@@ -49,13 +53,55 @@ export const shuffle = <T,>(arr: T[], rnd: (n: number) => number): T[] => {
   return a;
 };
 
-/** Same rules as the original game: fixed question order, 4 shuffled options (correct + 3 random others). */
+/** Wrong answers that look like each logo (same colours or shape), so players cannot rule options out at a glance.
+ *  Only well-known names, so nobody loses points to a brand they have never heard of. Names outside the 20 logos are
+ *  fine: they are only there to confuse. Keep at least 3 per logo. */
+export const LOOKALIKES: Record<string, string[]> = {
+  GitHub: ['Linux', 'Apple', 'Discord', 'Reddit', 'X (Twitter)', 'TikTok'],
+  Microsoft: ['Windows', 'Google', 'Xbox', 'Slack', 'Chrome', 'Instagram'],
+  Google: ['Chrome', 'Gmail', 'Microsoft', 'Android', 'YouTube', 'Instagram'],
+  Apple: ['Linux', 'GitHub', 'OpenAI', 'X (Twitter)', 'Samsung', 'Android'],
+  Amazon: ['AWS', 'Firebase', 'JavaScript', 'Netflix', 'eBay', 'Alibaba'],
+  Meta: ['Facebook', 'Messenger', 'Instagram', 'LinkedIn', 'Docker', 'X (Twitter)'],
+  OpenAI: ['Gemini', 'Copilot', 'GitHub', 'Apple', 'Linux', 'Notion'],
+  NVIDIA: ['Android', 'Spotify', 'Xbox', 'WhatsApp', 'Intel', 'AMD'],
+  Docker: ['Azure', 'Meta', 'LinkedIn', 'Facebook', 'Telegram', 'MySQL'],
+  Python: ['Java', 'JavaScript', 'C++', 'PHP', 'Docker', 'Linux'],
+  JavaScript: ['TypeScript', 'Python', 'Java', 'Node.js', 'HTML', 'Amazon'],
+  React: ['Angular', 'Vue.js', 'Node.js', 'Docker', 'Azure', 'X (Twitter)'],
+  Android: ['NVIDIA', 'Spotify', 'Xbox', 'WhatsApp', 'Linux', 'Samsung'],
+  Linux: ['Ubuntu', 'Windows', 'Apple', 'GitHub', 'Python', 'Firefox'],
+  AWS: ['Amazon', 'Azure', 'Google Cloud', 'Firebase', 'Oracle', 'IBM'],
+  Azure: ['Microsoft', 'Windows', 'AWS', 'Google Cloud', 'Docker', 'Meta'],
+  Firebase: ['Amazon', 'AWS', 'Firefox', 'JavaScript', 'Google', 'Tinder'],
+  Figma: ['Slack', 'Google', 'Microsoft', 'Instagram', 'Canva', 'Photoshop'],
+  Slack: ['Figma', 'Google', 'Microsoft', 'Microsoft Teams', 'Discord', 'Instagram'],
+  LinkedIn: ['Facebook', 'Meta', 'X (Twitter)', 'Docker', 'Azure', 'Telegram'],
+};
+
+/** Effects in a random order where the same effect never appears twice in a row. */
+export function effectOrder(n: number, rnd: (n: number) => number): Effect[] {
+  const out: Effect[] = [];
+  while (out.length < n) {
+    const block = shuffle(EFFECTS, rnd);
+    if (out.length && block[0] === out[out.length - 1]) [block[0], block[block.length - 1]] = [block[block.length - 1], block[0]];
+    out.push(...block);
+  }
+  return out.slice(0, n);
+}
+
+/** A new game: logos in a random order, a hiding effect per question, 4 options (correct + 3 look-alikes). */
 export function buildQuestions(rnd: (n: number) => number): QData[] {
   const names = LOGO_MANIFEST.map((l) => l.displayName);
-  return LOGO_MANIFEST.map((l) => {
-    const others = shuffle(names.filter((n) => n !== l.displayName), rnd).slice(0, 3);
-    const options = shuffle([l.displayName, ...others], rnd);
-    return { options, correctIndex: options.indexOf(l.displayName) };
+  const order = shuffle(LOGO_MANIFEST.map((_, i) => i), rnd);
+  const effects = effectOrder(order.length, rnd);
+  return order.map((logo, qi) => {
+    const right = LOGO_MANIFEST[logo].displayName;
+    const pool = [...new Set((LOOKALIKES[right] ?? []).filter((n) => n !== right))];
+    const others = shuffle(pool, rnd).slice(0, 3);
+    if (others.length < 3) others.push(...shuffle(names.filter((n) => n !== right && !others.includes(n)), rnd).slice(0, 3 - others.length));
+    const options = shuffle([right, ...others], rnd);
+    return { options, correctIndex: options.indexOf(right), logo, effect: effects[qi], seed: 1 + rnd(2_000_000_000) };
   });
 }
 
@@ -78,9 +124,9 @@ export function uniqueName(n: string, taken: string[]) {
   for (let i = 2; ; i++) { const c = `${n.slice(0, 17)} ${i}`; if (!t.has(c.toLowerCase())) return c; }
 }
 
-/** Players may only download the picture of the current / already played questions (plus preloading the next one). */
+/** Players may only download the picture of the current / already played questions (plus preloading the next one).
+ *  `n` is the question number (1-based), not the logo number: the logo order is shuffled every game. */
 export function imageAllowed(tl: Timeline, n: number) {
   return (tl.phase !== 'lobby' && n - 1 <= tl.qIndex) ||
-    (tl.phase === 'reveal' && n - 1 === tl.qIndex + 1) ||
-    (tl.phase === 'lobby' && n === 1);
+    (tl.phase === 'reveal' && n - 1 === tl.qIndex + 1);
 }

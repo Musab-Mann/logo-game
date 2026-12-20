@@ -17,6 +17,23 @@ So the Socket.IO server was replaced with:
 | Host controls | `POST /api/host/action`, protected by `HOST_KEY` |
 | Pictures | `/img/N` follows the game timeline (players can't download upcoming pictures); `/logos/*` is host-only |
 
+## How the logos are made harder to guess
+
+- **Progressive reveal.** The logo is drawn hidden behind one of four effects that clears up as the 15-second timer runs
+  down: *Pixelated*, *Scrambled tiles*, *Extreme close-up* (zoomed into one random spot) and *Blurry shadow* (a blurred,
+  rotated silhouette). Colour (a big clue) stays grey until late. It only becomes fully clear at the reveal.
+- **Early guesses are worth more.** A correct answer is worth **200** points at the start and falls steadily to **50**
+  at the last second; the phones and the projector show the live value ("worth 164"). Waiting for a clearer picture is
+  safe but cheap. Change the numbers in `src/scoring.ts`.
+- **Look-alike answers.** Wrong options are well-known brands that look similar (same colours or shapes, e.g. NVIDIA vs
+  Android / Spotify / Xbox, Docker vs Telegram / MySQL), some not in the game, so options cannot be ruled out at a glance.
+  Edit `LOOKALIKES` in `src/server/engine.ts` to change them.
+- **Shuffled order.** The 20 logos come in a different order every game, each with a different effect.
+- **No early answers to copy.** A phone only shows "Locked in" after answering; right/wrong appears for everyone at the reveal.
+  The picture is drawn on a canvas, so it cannot be long-pressed and opened, and the game state no longer contains the logo file name.
+- **One standard difficulty.** Tune it in `TUNING` in `src/LogoCanvas.tsx`. Preview every logo with every effect and
+  moment of the timer on `/admin`.
+
 ## 1. Supabase setup (about 5 minutes)
 
 1. Go to https://supabase.com, create a free account and **New project**. Choose a region close to your players (and use the same area for Vercel, see step 3).
@@ -46,7 +63,8 @@ Create a repository and push this folder (including `public/logos`). `.env` file
 
 3. **Deploy.** Optionally set **Settings > Functions > Function Region** to the region closest to your Supabase project (this makes every request faster).
 4. Open `https://YOUR-PROJECT.vercel.app/host`, type the host key, and project that page. The QR code contains the public address, so phones join over any Wi-Fi or mobile data.
-   Admin image preview: `https://YOUR-PROJECT.vercel.app/admin` (same host key).
+   People who cannot scan can open the site and type the 6-character game code shown under the QR code.
+   Admin image preview (also previews the effects): `https://YOUR-PROJECT.vercel.app/admin` (same host key).
 
 If you use a custom domain, open `/host` on that domain (or set `PUBLIC_URL`).
 

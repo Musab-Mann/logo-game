@@ -4,6 +4,7 @@ import { getDb, type Db, type GameRow } from './db';
 import { LOGO_MANIFEST } from './logo-manifest';
 import {
   TOTAL, MAX_PLAYERS, CONNECTED_WINDOW_MS, buildQuestions, cleanName, imageAllowed, pointsFor, rankRows, timeline, uniqueName,
+  type QData, type Timeline,
 } from './engine';
 import { broadcastRefresh } from './realtime';
 import type { AnswerResult, GameState, HostInfo, LogoSlot } from '../types';
@@ -15,24 +16,36 @@ const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const makeCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.randomBytes(6), (b) => A[b % A.length]).join(''); };
 const validCode = (c: unknown): c is string => typeof c === 'string' && /^[A-Z0-9]{4,12}$/.test(c);
 const tokenOk = (t: unknown): t is string => typeof t === 'string' && t.length >= 16 && t.length <= 64;
-const imgUrl = (code: string, i: number) => {
-  const l = LOGO_MANIFEST[i];
-  return l?.file ? `/img/${i + 1}?c=${code}&v=${l.v}` : null;
+/** Which logo a question shows. Old saved games (no `logo` field) used the fixed manifest order. */
+const logoOf = (game: GameRow, qIndex: number) => game.questions?.[qIndex]?.logo ?? qIndex;
+/** Picture URL by question number. `v` busts caches when the file changes but is mixed with the game code and question
+ *  number, so it cannot be learnt once and recognised in a later game. */
+const imgUrl = (game: GameRow, qIndex: number) => {
+  const l = LOGO_MANIFEST[logoOf(game, qIndex)];
+  return l?.file ? `/img/${qIndex + 1}?c=${game.code}&v=${sha(`${game.code}:${qIndex}:${l.v}`).slice(0, 8)}` : null;
+};
+const publicQuestion = (game: GameRow, qIndex: number, q: QData) => {
+  const l = LOGO_MANIFEST[logoOf(game, qIndex)];
+  return {
+    index: qIndex, imageUrl: imgUrl(game, qIndex), imageFile: l?.file ? null : (l?.expected ?? null), options: q.options,
+    effect: q.effect ?? 'pixel', seed: q.seed ?? qIndex + 1,
+  };
 };
 
 // ------------------------------------------------------------------ state
-export async function buildState(ctx: Ctx, game: GameRow): Promise<GameState> {
+export async function buildState(ctx: Ctx, game: GameRow, playerId?: string): Promise<GameState> {
   const now = ctx.now();
   const tl = timeline(game, now);
   const rows = rankRows(await ctx.db.board(game.id, tl.boardUpto));
   const q = tl.phase === 'question' || tl.phase === 'reveal' ? game.questions?.[tl.qIndex] : undefined;
   const answeredCount = q ? await ctx.db.countAnswers(game.id, tl.qIndex) : 0;
-  const nextN = tl.phase === 'lobby' ? 0 : tl.phase === 'reveal' && tl.qIndex + 1 < TOTAL ? tl.qIndex + 1 : -1;
+  const nextN = tl.phase === 'reveal' && tl.qIndex + 1 < TOTAL ? tl.qIndex + 1 : -1;
+  const you = q && playerId ? await resultFor(ctx, game, playerId, tl) : null;
   const connected = (r: { lastSeenMs: number }) => now - r.lastSeenMs < CONNECTED_WINDOW_MS;
   return {
     serverTime: now, phase: tl.phase, paused: tl.paused, qIndex: tl.qIndex, total: TOTAL,
-    question: q ? { index: tl.qIndex, imageUrl: imgUrl(game.code, tl.qIndex), imageFile: LOGO_MANIFEST[tl.qIndex].expected, options: q.options } : null,
-    nextImageUrl: nextN >= 0 ? imgUrl(game.code, nextN) : null,
+    question: q ? publicQuestion(game, tl.qIndex, q) : null,
+    nextImageUrl: nextN >= 0 ? imgUrl(game, nextN) : null,
     nextChangeAt: tl.nextChangeAt,
     endsAt: tl.endsAt, durationMs: tl.durationMs,
     correctIndex: tl.phase === 'reveal' && q ? q.correctIndex : null,
@@ -40,6 +53,7 @@ export async function buildState(ctx: Ctx, game: GameRow): Promise<GameState> {
     board: rows.map((r) => ({ id: r.publicId, name: r.name, score: r.score, correct: r.correct, rank: r.rank, connected: connected(r) })),
     joinLocked: tl.phase !== 'lobby',
     missing: tl.phase === 'lobby' ? LOGO_MANIFEST.filter((l) => !l.file).map((l) => l.expected) : [],
+    you,
   };
 }
 
@@ -47,11 +61,15 @@ export async function getState(ctx: Ctx, code: string, opts: { token?: string; h
   if (!validCode(code)) return { ended: true as const };
   const game = await ctx.db.getGameByCode(code);
   if (!game || game.status === 'closed') return { ended: true as const };
-  if (opts.heartbeat && tokenOk(opts.token)) {
+  // A player's own answer is only looked up while a question/reveal is on screen (keeps lobby polling cheap).
+  const live = timeline(game, ctx.now()).phase;
+  let playerId: string | undefined;
+  if (tokenOk(opts.token) && (opts.heartbeat || live === 'question' || live === 'reveal')) {
     const p = await ctx.db.getPlayerByTokenHash(game.id, sha(opts.token));
-    if (p) await ctx.db.touchPlayer(p.id, ctx.now());
+    if (p && opts.heartbeat) await ctx.db.touchPlayer(p.id, ctx.now());
+    playerId = p?.id;
   }
-  return { state: await buildState(ctx, game) };
+  return { state: await buildState(ctx, game, playerId) };
 }
 
 export async function sessionCheck(ctx: Ctx, code: string) {
@@ -61,12 +79,17 @@ export async function sessionCheck(ctx: Ctx, code: string) {
 }
 
 // ------------------------------------------------------------------ players
-async function resultFor(ctx: Ctx, game: GameRow, playerId: string, qIndex: number): Promise<AnswerResult | null> {
+/** A player's answer to the question on screen. Until the reveal it only says which option was picked, so nobody
+ *  can learn the right answer early (from their own phone, or a neighbour's) and the total score does not move yet. */
+async function resultFor(ctx: Ctx, game: GameRow, playerId: string, tl: Timeline): Promise<AnswerResult | null> {
+  if (tl.phase !== 'question' && tl.phase !== 'reveal') return null;
+  const qIndex = tl.qIndex;
   const answers = await ctx.db.getPlayerAnswers(playerId);
   const a = answers.find((x) => x.qIndex === qIndex);
   const q = game.questions?.[qIndex];
   if (!a || !q) return null;
-  return { qIndex, choice: a.choice, correct: a.correct, correctIndex: q.correctIndex, points: a.points, totalScore: answers.reduce((s, x) => s + x.points, 0) };
+  if (tl.phase === 'question') return { qIndex, choice: a.choice, revealed: false };
+  return { qIndex, choice: a.choice, revealed: true, correct: a.correct, correctIndex: q.correctIndex, points: a.points, totalScore: answers.reduce((s, x) => s + x.points, 0) };
 }
 
 export async function join(ctx: Ctx, input: { session?: unknown; token?: unknown; name?: unknown }) {
@@ -107,7 +130,7 @@ export async function join(ctx: Ctx, input: { session?: unknown; token?: unknown
   } else {
     await ctx.db.touchPlayer(p.id, ctx.now());
   }
-  const answered = tl.phase === 'question' || tl.phase === 'reveal' ? await resultFor(ctx, game, p.id, tl.qIndex) : null;
+  const answered = await resultFor(ctx, game, p.id, tl);
   const score = (await ctx.db.getPlayerAnswers(p.id)).reduce((s, a) => s + a.points, 0);
   return { ok: true as const, id: p.publicId, name: p.name, score, answered };
 }
@@ -128,7 +151,7 @@ export async function answer(ctx: Ctx, input: { session?: unknown; token?: unkno
   const points = pointsFor(correct, tl.remainingMs);
   // The database enforces one answer per player per question (unique constraint): the first answer wins and can never change.
   await ctx.db.insertAnswer(game.id, { playerId: p.id, qIndex: tl.qIndex, choice, correct, points, answeredAtMs: ctx.now() });
-  const result = await resultFor(ctx, game, p.id, tl.qIndex);
+  const result = await resultFor(ctx, game, p.id, tl);
   return result ? { ok: true as const, result } : fail('closed');
 }
 
@@ -191,12 +214,15 @@ export async function hostAction(ctx: Ctx, code: unknown, action: unknown) {
 }
 
 // ------------------------------------------------------------------ images
-export async function imageAccessible(ctx: Ctx, code: unknown, n: number) {
+/** File behind /img/N (N = question number in this game), or null when this caller may not see it yet.
+ *  The host may load any picture; without a game code the host gets logo number N (admin / tests). */
+export async function imageFor(ctx: Ctx, code: unknown, n: number, isHost: boolean): Promise<string | null> {
+  if (!Number.isInteger(n) || n < 1 || n > TOTAL) return null;
   const game = validCode(code) ? await ctx.db.getGameByCode(code) : null;
-  if (!game || game.status === 'closed') return false;
-  return imageAllowed(timeline(game, ctx.now()), n);
+  if (!game) return isHost ? (LOGO_MANIFEST[n - 1]?.file ?? null) : null;
+  if (!isHost && (game.status === 'closed' || !imageAllowed(timeline(game, ctx.now()), n))) return null;
+  return LOGO_MANIFEST[logoOf(game, n - 1)]?.file ?? null;
 }
-export const imageFile = (n: number) => LOGO_MANIFEST[n - 1]?.file ?? null;
 export const adminLogos = (): LogoSlot[] => LOGO_MANIFEST.map((l) => ({
   index: l.index, expected: l.expected, displayName: l.displayName, file: l.file, v: l.v,
   url: l.file ? `/logos/${encodeURIComponent(l.file)}?v=${l.v}` : null,

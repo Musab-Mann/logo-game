@@ -9,6 +9,12 @@ export function remainingMs(s: GameState): number {
   return s.paused ? Math.max(0, s.endsAt - s.serverTime) : Math.max(0, s.endsAt - serverNow());
 }
 
+/** 0 when a question starts, 1 when its time is up. Same value on every screen, because it follows the server clock. */
+export function questionProgress(s: GameState): number {
+  if (s.phase !== 'question') return 1;
+  return Math.min(1, Math.max(0, 1 - remainingMs(s) / (s.durationMs || 1)));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Transport. The original game used a Socket.IO connection. Vercel runs short-lived serverless functions, so the
 // same screens now (1) read the game state from /api/state, (2) re-read it exactly when the server timeline says the

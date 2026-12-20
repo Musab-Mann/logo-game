@@ -1,7 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { useHostSession, useTick, remainingMs, fireConfetti, LETTERS, withKey } from './lib';
+import { useHostSession, useTick, remainingMs, questionProgress, fireConfetti, LETTERS, withKey } from './lib';
+import LogoCanvas, { EFFECT_NAMES } from './LogoCanvas';
+import { pointsAt } from './scoring';
 import { Icon, Backdrop, AnimatedBoard, RankBadge, Count } from './ui';
 import type { GameState, HostInfo, LogoSlot, PlayerRow } from './types';
+
+type Act = (a: string) => void;
+
+/** "Click again to confirm" without the browser's confirm() pop-up, which some browsers, kiosk/projector setups and
+ *  embedded previews block silently (the button then seemed to do nothing). The first click arms a button for 4 s. */
+function useArmed() {
+  const [armed, setArmed] = useState<string | null>(null);
+  const t = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (t.current) clearTimeout(t.current); }, []);
+  /** Returns true when `id` was already armed (= confirmed); otherwise arms it and returns false. */
+  const confirmTwice = (id: string) => {
+    if (t.current) clearTimeout(t.current);
+    if (armed === id) { setArmed(null); return true; }
+    setArmed(id); t.current = setTimeout(() => setArmed(null), 4000);
+    return false;
+  };
+  return { armed, confirmTwice };
+}
 
 const OPT = ['#38bdf8', '#a78bfa', '#2dd4bf', '#f472b6'];
 
@@ -48,20 +68,22 @@ function Title({ small = false }: { small?: boolean }) {
   );
 }
 
-function Lobby({ st, info, act }: { st: GameState; info: HostInfo; act: (a: string) => void }) {
+function Lobby({ st, info, act }: { st: GameState; info: HostInfo; act: Act }) {
+  const { armed, confirmTwice } = useArmed();
   const start = () => {
-    if (st.missing.length && !confirm(`${st.missing.length} image(s) are missing:\n${st.missing.join('\n')}\n\nStart anyway?`)) return;
+    if (st.missing.length && !confirmTwice('start')) return; // images missing: second click starts anyway
     act('start');
   };
-  const steps = [['phone', 'Scan the QR code'], ['users', 'Enter your name'], ['bolt', 'Race the clock']];
+  const steps = [['phone', 'Scan or type the code'], ['users', 'Enter your name'], ['bolt', 'Race the clock']];
+  const site = info.joinUrl.replace(/^https?:\/\//, '').replace(/\/?\?.*$/, ''); // e.g. "my-game.vercel.app" 
   return (
     <Backdrop className="grid h-full w-full grid-cols-[5fr_6fr] gap-[3vw] p-[3vw]">
-      <div className="flex flex-col items-center justify-center gap-[2.6vh]">
+      <div className="flex flex-col items-center justify-center gap-[2.2vh]">
         <Title />
         <div className="relative">
           <div className="logo-halo" style={{ inset: '-4%' }} />
           <div className="glass anim-pop rounded-[3vh] p-[1.6vh] text-center">
-            <img src={info.qr} alt="Join QR code" className="h-[35vh] w-[35vh] rounded-[2vh] bg-white" />
+            <img src={info.qr} alt="Join QR code" className="h-[31vh] w-[31vh] rounded-[2vh] bg-white" />
           </div>
         </div>
         <div className="flex gap-[2vw]">
@@ -71,8 +93,10 @@ function Lobby({ st, info, act }: { st: GameState; info: HostInfo; act: (a: stri
             </div>
           ))}
         </div>
-        <div className="flex items-center gap-3 text-[1.7vh] text-white/50">
-          <span>{info.joinUrl}</span>
+        {/* for phones that cannot scan: open the site and type the code */}
+        <div className="glass anim-slide flex items-center gap-[1.4vw] rounded-[2.4vh] px-[1.6vw] py-[1.2vh]" style={{ animationDelay: '.6s' }}>
+          <div className="text-left text-[1.9vh] leading-tight text-white/70">Can't scan? Go to<br /><b className="text-[2.3vh] text-white">{site}</b><br />and type the code</div>
+          <div className="display neon-text text-[6.4vh] leading-none tracking-[.18em] tabular-nums">{info.session}</div>
         </div>
       </div>
       <div className="flex min-h-0 flex-col gap-[2vh]">
@@ -92,7 +116,7 @@ function Lobby({ st, info, act }: { st: GameState; info: HostInfo; act: (a: stri
           </div>
         )}
         <button disabled={st.playerCount === 0} onClick={start} className="btn-neon display rounded-[2.4vh] py-[2.4vh] text-[4.6vh]">
-          <span className="flex items-center justify-center gap-3"><Icon name="play" className="h-[4vh] w-[4vh]" fill />Start game</span>
+          <span className="flex items-center justify-center gap-3"><Icon name="play" className="h-[4vh] w-[4vh]" fill />{armed === 'start' ? 'Images missing: click again to start' : 'Start game'}</span>
         </button>
       </div>
     </Backdrop>
@@ -126,14 +150,16 @@ function QuestionView({ st }: { st: GameState }) {
               <div className="relative" style={{ height: '50vh', maxWidth: '100%', aspectRatio: '1 / 0.82' }}>
                 <div className="logo-halo" />
                 <div className="logo-card h-full w-full p-[1.6vh]">
-                  <img key={q.imageUrl} src={withKey(q.imageUrl)} alt="Broken logo" onError={() => setBad(true)} />
+                  <LogoCanvas key={q.imageUrl} src={withKey(q.imageUrl)} effect={q.effect} seed={q.seed}
+                    progress={() => questionProgress(st)} revealed={reveal} onError={() => setBad(true)} />
                 </div>
+                {!reveal && <div className="absolute -top-[4.6vh] left-0 rounded-full bg-white/10 px-[1.2vw] py-[.5vh] text-[2vh] font-bold text-white/75">{EFFECT_NAMES[q.effect]}</div>}
                 <div className="logo-shadow" />
               </div>
             ) : (
               <div className="glass flex items-center gap-4 rounded-3xl border-amber-400/70 p-8 text-[3vh] text-amber-200">
                 <Icon name="alert" className="h-[6vh] w-[6vh] shrink-0" />
-                <div>Image missing or unreadable<br /><b>{q.imageFile}</b><div className="text-[2vh] opacity-80">Add it to public/logos. It appears here automatically.</div></div>
+                <div>Image missing or unreadable<br /><b>{q.imageFile ?? 'This question\'s picture could not be read'}</b><div className="text-[2vh] opacity-80">Add it to public/logos. It appears here automatically.</div></div>
               </div>
             )}
           </div>
@@ -157,6 +183,11 @@ function QuestionView({ st }: { st: GameState }) {
               <Icon name="clock" className="h-[2.6vh] w-[2.6vh]" />{reveal ? 'Next question in' : 'Time left'}
             </div>
             <Ring rem={rem} total={st.durationMs || 1} label={reveal ? 'Next' : 'Time left'} />
+            {!reveal && (
+              <div className="mt-[1vh] flex items-center justify-center gap-2 text-[2.6vh] font-extrabold text-amber-200">
+                <Icon name="bolt" fill className="h-[2.8vh] w-[2.8vh]" />Right answer now worth <span className="tabular-nums">{pointsAt(1 - questionProgress(st))}</span>
+              </div>
+            )}
           </div>
           <div className="glass flex min-h-0 flex-1 flex-col overflow-hidden rounded-[3vh] p-[2vh]">
             <div className="display mb-[1vh] flex items-center gap-3 text-[3.2vh]"><Icon name="trophy" className="h-[3.4vh] w-[3.4vh] text-amber-300" /><span className="neon-text">{reveal ? 'Standings' : 'Leaderboard'}</span></div>
@@ -218,18 +249,20 @@ function Finished({ st }: { st: GameState }) {
   );
 }
 
-function Controls({ st, act }: { st: GameState; act: (a: string) => void }) {
+function Controls({ st, act }: { st: GameState; act: Act }) {
+  const { armed, confirmTwice } = useArmed();
   const btn = 'btn-ghost flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold';
+  const warn = 'flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-bold text-white';
   const live = st.phase === 'question' || st.phase === 'reveal';
   return (
-    <div className="fixed bottom-3 left-1/2 z-50 flex -translate-x-1/2 flex-wrap justify-center gap-2 rounded-2xl bg-[#050816]/70 p-2 opacity-20 backdrop-blur transition-opacity duration-300 hover:opacity-100">
+    <div className={`fixed bottom-3 left-1/2 z-50 flex -translate-x-1/2 flex-wrap justify-center gap-2 rounded-2xl bg-[#050816]/70 p-2 backdrop-blur transition-opacity duration-300 hover:opacity-100 ${armed ? 'opacity-100' : 'opacity-20'}`}>
       {live && (st.paused
         ? <button className={btn} onClick={() => act('resume')}><Icon name="play" className="h-4 w-4" fill />Resume</button>
         : <button className={btn} onClick={() => act('pause')}><Icon name="pause" className="h-4 w-4" fill />Pause</button>)}
       {st.phase !== 'lobby' && st.phase !== 'finished' &&
-        <button className={btn} onClick={() => confirm('End the game now and show final results?') && act('end')}><Icon name="stop" className="h-4 w-4" fill />End game</button>}
-      <button className={btn} onClick={() => (st.phase === 'lobby' || confirm('Restart? Scores reset, players stay.')) && act('restart')}><Icon name="redo" className="h-4 w-4" />Restart (keep players)</button>
-      <button className={btn} onClick={() => confirm('New session? This creates a new QR code and removes all players.') && act('newSession')}>New session / QR</button>
+        <button className={armed === 'end' ? warn : btn} onClick={() => confirmTwice('end') && act('end')}><Icon name="stop" className="h-4 w-4" fill />{armed === 'end' ? 'Click again to end the game' : 'End game'}</button>}
+      <button className={armed === 'restart' ? warn : btn} onClick={() => (st.phase === 'lobby' || confirmTwice('restart')) && act('restart')}><Icon name="redo" className="h-4 w-4" />{armed === 'restart' ? 'Click again: scores reset, players stay' : 'Restart (keep players)'}</button>
+      <button className={armed === 'new' ? warn : btn} onClick={() => confirmTwice('new') && act('newSession')}>{armed === 'new' ? 'Click again: new QR, all players removed' : 'New session / QR'}</button>
       <button className={btn} onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" className="h-4 w-4" />Fullscreen</button>
       <a className={btn} href="/admin" target="_blank" rel="noreferrer"><Icon name="image" className="h-4 w-4" />Images</a>
     </div>

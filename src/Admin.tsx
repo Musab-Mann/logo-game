@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
-import type { LogoSlot } from './types';
+import type { Effect, LogoSlot } from './types';
 import { getHostKey, withKey } from './lib';
+import LogoCanvas, { EFFECT_NAMES } from './LogoCanvas';
+
+const sel = 'rounded-lg border border-white/20 bg-black/40 px-3 py-1.5';
 
 export default function Admin() {
   const [slots, setSlots] = useState<LogoSlot[] | null>(null);
   const [error, setError] = useState('');
+  // preview of what players see: effect and how far into the timer
+  const [effect, setEffect] = useState<Effect | 'none'>('none');
+  const [at, setAt] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -30,16 +36,31 @@ export default function Admin() {
           {ready} / 20 ready
         </div>
       </div>
+      <div className="glass mb-6 flex flex-wrap items-center gap-4 rounded-2xl p-4">
+        <b>Preview as players see it</b>
+        <select className={sel} value={effect} onChange={(e) => setEffect(e.target.value as Effect | 'none')}>
+          <option value="none">Original picture</option>
+          {(Object.keys(EFFECT_NAMES) as Effect[]).map((k) => <option key={k} value={k}>{EFFECT_NAMES[k]}</option>)}
+        </select>
+        <label className="flex flex-1 items-center gap-3" style={{ minWidth: 260 }}>
+          <span className="whitespace-nowrap text-white/70">Time into question</span>
+          <input type="range" min={0} max={100} value={at} onChange={(e) => setAt(Number(e.target.value))} disabled={effect === 'none'} className="flex-1" />
+          <span className="w-12 text-right tabular-nums">{at}%</span>
+        </label>
+        <span className="text-sm text-white/50">In a game every question gets a random effect; the logo order is shuffled too.</span>
+      </div>
       {error && <div className="mb-4 rounded-xl bg-rose-600/30 p-4">{error}</div>}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         {slots?.map((s) => (
           <div key={s.index} className={`glass rounded-2xl p-3 ${s.file ? '' : 'border-amber-400/70'}`}>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <b>Question {s.index}</b>
+              <b>Logo {s.index}</b>
               <span className="text-white/60">{s.file ?? s.expected}</span>
             </div>
             <div className="grid aspect-square place-items-center overflow-hidden rounded-xl bg-black/30">
-              {s.url
+              {s.url && effect !== 'none'
+                ? <div className="h-full w-full bg-white"><LogoCanvas src={withKey(s.url)} effect={effect} seed={s.index * 7919} progress={() => at / 100} revealed={false} /></div>
+                : s.url
                 ? <img src={withKey(s.url)} alt={s.expected} className="max-h-full max-w-full object-contain" />
                 : <div className="p-4 text-center text-amber-200">⚠ Missing<br /><span className="text-sm">Add <b>{s.expected}</b><br />(.png, .jpg or .webp)</span></div>}
             </div>

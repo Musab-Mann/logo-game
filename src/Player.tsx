@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useGameState, useTick, remainingMs, fireConfetti, LETTERS } from './lib';
+import { useGameState, useTick, remainingMs, questionProgress, fireConfetti, LETTERS } from './lib';
+import { pointsAt } from './scoring';
+import LogoCanvas from './LogoCanvas';
 import { Icon, Backdrop, AnimatedBoard, RankBadge, Count } from './ui';
 import type { AnswerResult } from './types';
 
@@ -28,6 +30,45 @@ function Msg({ icon, title, text }: { icon: string; title: string; text: string 
   );
 }
 
+/** Join without the camera: type the code shown on the big screen. Also shown when a saved code has expired. */
+function CodeEntry({ title, text }: { title: string; text: string }) {
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const go = async () => {
+    if (clean.length < 4 || busy) return;
+    setBusy(true); setErr('');
+    try {
+      const v = await fetch(`/api/session/${encodeURIComponent(clean)}`, { cache: 'no-store' }).then((r) => r.json());
+      if (!v.valid) setErr(`No game found with code ${clean}. Check the code on the big screen.`);
+      else if (v.locked) setErr('That game has already started, so joining is closed.');
+      else { location.assign(`/?s=${clean}`); return; } // same page as scanning the QR code
+    } catch { setErr('Connection problem. Check your internet and try again.'); }
+    setBusy(false);
+  };
+  return (
+    <Backdrop className="flex h-full flex-col items-center justify-center gap-6 p-6">
+      <div className="anim-slide text-center">
+        <h1 className="display neon-text text-[2.4rem] leading-[1]">{title}</h1>
+        <p className="mx-auto mt-2 max-w-xs text-white/70">{text}</p>
+      </div>
+      <div className="glass anim-slide w-full max-w-sm rounded-3xl p-6" style={{ animationDelay: '.1s' }}>
+        <label className="mb-2 block text-sm font-semibold text-white/80">Game code</label>
+        <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={10} autoFocus enterKeyHint="go"
+          autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false}
+          onKeyDown={(e) => e.key === 'Enter' && go()}
+          className="display w-full rounded-2xl border border-white/20 bg-black/30 px-4 py-3 text-center text-3xl tracking-[.25em] outline-none transition focus:border-sky-400 focus:shadow-[0_0_0_4px_rgba(56,189,248,.2)]" placeholder="ABC123" />
+        {err && <p className="mt-2 text-rose-300">{err}</p>}
+        <button disabled={clean.length < 4 || busy} onClick={go} className="btn-neon display mt-4 w-full rounded-2xl py-3.5 text-2xl">
+          {busy ? 'Checking…' : 'Join'}
+        </button>
+      </div>
+      <p className="anim-slide flex items-center gap-2 text-sm text-white/50" style={{ animationDelay: '.2s' }}><Icon name="phone" className="h-4 w-4" />Or scan the QR code with your camera</p>
+    </Backdrop>
+  );
+}
+
 export default function Player() {
   const [screen, setScreen] = useState<Screen>('checking');
   const [name, setName] = useState(localStorage.getItem(LS.name) ?? '');
@@ -36,6 +77,7 @@ export default function Player() {
   const [me, setMe] = useState<{ id: string; name: string } | null>(null);
   const [result, setResult] = useState<AnswerResult | null>(null);
   const [pending, setPending] = useState<number | null>(null);
+  const [lockedWorth, setLockedWorth] = useState<number | null>(null); // points a right answer earns, as shown when tapped
   const [code, setCode] = useState<string | null>(null);
   const [imgBad, setImgBad] = useState(false);
   const [prevRank, setPrevRank] = useState<number | null>(null);
@@ -97,7 +139,7 @@ export default function Player() {
   const row = st?.board.find((r) => r.id === me?.id);
   useEffect(() => { rankRef.current = row?.rank ?? null; }, [row?.rank]);
   // new question: reset local selection, remember the rank we started this question with
-  useEffect(() => { setPending(null); setImgBad(false); setPrevRank(rankRef.current); }, [qi]);
+  useEffect(() => { setPending(null); setLockedWorth(null); setImgBad(false); setPrevRank(rankRef.current); }, [qi]);
   // preload the next picture during the reveal so it appears instantly
   useEffect(() => { if (st?.nextImageUrl) new Image().src = st.nextImageUrl; }, [st?.nextImageUrl]);
 
@@ -106,21 +148,25 @@ export default function Player() {
     if (st && st.phase !== 'finished') fired.current = false;
   }, [st?.phase, row?.rank]);
 
+  // right/wrong is only known at the reveal (see AnswerResult): buzz then
+  const revealedMine = st?.phase === 'reveal' && st.you && st.you.qIndex === qi && st.you.revealed ? st.you : null;
+  useEffect(() => { if (revealedMine) buzz(revealedMine.correct ? [40] : [70, 40, 70]); }, [revealedMine?.qIndex, revealedMine?.correct]);
+
   const answer = (i: number) => {
     if (!st || st.phase !== 'question' || st.paused || pending !== null || (result && result.qIndex === qi)) return;
-    setPending(i); buzz(25);
+    setPending(i); setLockedWorth(pointsAt(1 - questionProgress(st))); buzz(25);
     fetch('/api/player/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store',
       body: JSON.stringify({ session: session.current, token: getToken(), qIndex: qi, choice: i }) })
       .then((x) => x.json())
-      .then((r: any) => { if (r?.ok) { setResult(r.result); buzz(r.result.correct ? [40] : [70, 40, 70]); } else setPending(null); })
+      .then((r: any) => { if (r?.ok) setResult(r.result); else setPending(null); })
       .catch(() => setPending(null));
   };
 
   if (screen === 'checking') return <Msg icon="wifi" title="Connecting…" text="One moment." />;
-  if (screen === 'noqr') return <Msg icon="phone" title="Scan the QR code" text="Use your phone camera to scan the QR code on the big screen to join the game." />;
-  if (screen === 'invalid') return <Msg icon="lock" title="This code has expired" text="Scan the QR code on the projector again to join the current game." />;
+  if (screen === 'noqr') return <CodeEntry title="Join the game" text="Type the code shown on the big screen." />;
+  if (screen === 'invalid') return <CodeEntry title="This code has expired" text="Type the code shown on the big screen now, or scan the QR code again." />;
   if (screen === 'locked') return <Msg icon="lock" title="Joining is closed" text={err || 'This game has already started.'} />;
-  if (screen === 'ended') return <Msg icon="redo" title="Session ended" text="The host started a new session. Scan the new QR code to join." />;
+  if (screen === 'ended') return <CodeEntry title="Session ended" text="The host started a new session. Type the new code from the big screen, or scan the new QR code." />;
 
   if (screen === 'name') {
     return (
@@ -144,7 +190,8 @@ export default function Player() {
   }
 
   if (!st || !me) return <Msg icon="wifi" title="Joining…" text="One moment." />;
-  const mine = result && result.qIndex === qi ? result : null;
+  // the server's view (st.you) wins: at the reveal it carries correct/points; before that our own POST result is enough
+  const mine = (st.you && st.you.qIndex === qi ? st.you : null) ?? (result && result.qIndex === qi ? result : null);
   const score = Math.max(row?.score ?? 0, mine?.totalScore ?? 0);
   const Offline = !online && <div className="bg-rose-600 py-1 text-center text-sm font-bold">Reconnecting…</div>;
   const Top = (
@@ -202,12 +249,13 @@ export default function Player() {
   const q = st.question!;
   const reveal = st.phase === 'reveal';
   const chosen = mine ? mine.choice : pending;
-  const correctIdx = mine ? mine.correctIndex : reveal ? st.correctIndex : null;
+  const correctIdx = reveal ? (st.correctIndex ?? mine?.correctIndex ?? null) : null;
+  const isRight = mine && correctIdx !== null ? mine.choice === correctIdx : null; // null = not revealed yet
   const rem = remainingMs(st);
   const secs = Math.ceil(rem / 1000);
   const frac = st.phase === 'question' ? rem / (st.durationMs || 1) : 0;
   const hot = st.phase === 'question' && rem <= 3000;
-  const bonus = mine && mine.correct ? Math.max(0, mine.points - 100) : 0;
+  const worth = pointsAt(1 - questionProgress(st)); // what a correct answer is worth right now
   const delta = reveal && prevRank !== null && row ? prevRank - row.rank : 0;
 
   const cls = (i: number) => {
@@ -227,6 +275,7 @@ export default function Player() {
         <div className="mb-1 flex items-center justify-between text-xs font-bold text-white/70">
           <span>Question {q.index + 1} <span className="text-white/40">/ {st.total}</span></span>
           <span className={`flex items-center gap-1 text-base font-black tabular-nums ${hot ? 'anim-pulse-red' : 'text-white'}`}>
+            {!reveal && !mine && <span className="mr-2 flex items-center gap-1 rounded-full bg-amber-400/20 px-2 py-0.5 text-sm text-amber-200"><Icon name="bolt" fill className="h-3.5 w-3.5" />Worth {worth}</span>}
             <Icon name="clock" className="h-4 w-4" />{reveal ? 'Next up…' : <span key={secs} className="anim-tick">{secs}s</span>}
           </span>
         </div>
@@ -240,7 +289,8 @@ export default function Player() {
           <div className="relative" style={{ height: 'clamp(120px, 30dvh, 300px)', maxWidth: '94%', aspectRatio: '1 / 0.82' }}>
             <div className="logo-halo" style={{ filter: 'blur(14px)' }} />
             <div className="logo-card h-full w-full p-2" style={{ borderRadius: 22 }}>
-              <img key={q.imageUrl} src={q.imageUrl} alt="Broken tech logo" onError={() => setImgBad(true)} />
+              <LogoCanvas key={q.imageUrl} src={q.imageUrl} effect={q.effect} seed={q.seed}
+                progress={() => questionProgress(st)} revealed={reveal} onError={() => setImgBad(true)} />
             </div>
           </div>
         ) : (
@@ -250,15 +300,18 @@ export default function Player() {
 
       <div className="px-3">
         <div className="flex h-14 items-center justify-center">
-          {mine ? (
-            <div key={`r${mine.correct}`} className={`flex w-full items-center justify-center gap-2 rounded-2xl px-3 py-2 ${mine.correct ? 'anim-success bg-emerald-500/20 text-emerald-300' : 'anim-shake bg-rose-500/20 text-rose-300'}`}>
-              <Icon name={mine.correct ? 'check' : 'x'} className="h-6 w-6" />
-              <span className="display text-xl">{mine.correct ? 'Correct!' : 'Wrong'}</span>
-              {mine.correct && <>
-                <span className="rounded-full bg-white/15 px-2 py-0.5 text-sm font-extrabold text-white">+100</span>
-                <span className="flex items-center gap-1 rounded-full bg-amber-400/25 px-2 py-0.5 text-sm font-extrabold text-amber-200"><Icon name="bolt" fill className="h-3.5 w-3.5" />+{bonus} speed</span>
-              </>}
-              {!mine.correct && <span className="rounded-full bg-white/15 px-2 py-0.5 text-sm font-extrabold text-white">+0</span>}
+          {mine && isRight === null ? (
+            <div className="anim-fade flex w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-3 py-2 text-white/85">
+              <Icon name="lock" className="h-5 w-5 text-sky-300" />
+              <span className="display text-xl">Locked in: {LETTERS[mine.choice]}</span>
+              <span className="text-sm text-white/60">{lockedWorth != null ? `+${lockedWorth} if right` : 'answer at the reveal'}</span>
+            </div>
+          ) : mine ? (
+            <div key={`r${isRight}`} className={`flex w-full items-center justify-center gap-2 rounded-2xl px-3 py-2 ${isRight ? 'anim-success bg-emerald-500/20 text-emerald-300' : 'anim-shake bg-rose-500/20 text-rose-300'}`}>
+              <Icon name={isRight ? 'check' : 'x'} className="h-6 w-6" />
+              <span className="display text-xl">{isRight ? 'Correct!' : 'Wrong'}</span>
+              {isRight && mine?.points != null && <span className="flex items-center gap-1 rounded-full bg-amber-400/25 px-2 py-0.5 text-sm font-extrabold text-amber-200"><Icon name="bolt" fill className="h-3.5 w-3.5" />+{mine.points}</span>}
+              {!isRight && <span className="rounded-full bg-white/15 px-2 py-0.5 text-sm font-extrabold text-white">+0</span>}
               {reveal && delta !== 0 && <span className={`flex items-center text-sm font-extrabold ${delta > 0 ? 'text-emerald-300' : 'text-rose-300'}`}><Icon name={delta > 0 ? 'up' : 'down'} className="h-4 w-4" />{Math.abs(delta)}</span>}
             </div>
           ) : reveal ? (
@@ -266,7 +319,7 @@ export default function Player() {
           ) : pending !== null ? (
             <div className="text-white/80">Locking in your answer…</div>
           ) : (
-            <div className="text-center text-sm font-semibold text-white/60">Which tech logo is this? Tap your answer</div>
+            <div className="text-center text-sm font-semibold text-white/60">Clearer every second, but worth less. Answer early!</div>
           )}
         </div>
         <div className="grid grid-cols-2 gap-3 pb-[max(env(safe-area-inset-bottom),12px)]" style={{ height: 'clamp(150px, 27dvh, 240px)' }}>

@@ -1,0 +1,42 @@
+{
+  "name": "broken-tech-logo-challenge",
+  "version": "3.0.0",
+  "private": true,
+  "scripts": {
+    "predev": "tsx scripts/make-manifest.ts",
+    "dev": "next dev",
+    "dev:memory": "cross-env DB_DRIVER=memory next dev",
+    "prebuild": "tsx scripts/make-manifest.ts",
+    "build": "next build",
+    "start": "next start",
+    "manifest": "tsx scripts/make-manifest.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json",
+    "test": "node --import ./scripts/register.mjs --experimental-strip-types scripts/test-http.ts",
+    "simulate": "tsx scripts/simulate.ts",
+    "predev:memory": "tsx scripts/make-manifest.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
+    "canvas-confetti": "^1.9.3",
+    "next": "^15.5.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "cross-env": "^7.0.3",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

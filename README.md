@@ -1,0 +1,83 @@
+# Broken Tech Logo Challenge (Next.js + Supabase edition, for Vercel)
+
+The same game as before (same screens, design, animations, scoring, 20 images), now built with **Next.js 15 (App Router)**
+so it runs on **Vercel**, with **Supabase** for game state and real-time updates.
+
+## How it works on Vercel
+
+Vercel runs short-lived serverless functions: no permanent WebSocket connections, no timers, no memory shared between requests.
+So the Socket.IO server was replaced with:
+
+| Need | How it works now |
+|---|---|
+| Game state, players, answers | Supabase Postgres (server-side only, tables locked with Row Level Security) |
+| Countdown / question changes | Stored start time. The phase (question / reveal / finished) is calculated from the clock, so every phone and the projector agree without any server timer |
+| Instant updates (start, pause, joins) | Supabase Realtime "Broadcast" sent by the server; screens also poll every few seconds as a safety net |
+| Answers, joining | `POST /api/player/answer`, `POST /api/player/join` (validated on the server, one answer per question enforced by a database constraint) |
+| Host controls | `POST /api/host/action`, protected by `HOST_KEY` |
+| Pictures | `/img/N` follows the game timeline (players can't download upcoming pictures); `/logos/*` is host-only |
+
+## 1. Supabase setup (about 5 minutes)
+
+1. Go to https://supabase.com, create a free account and **New project**. Choose a region close to your players (and use the same area for Vercel, see step 3).
+2. Open **SQL Editor > New query**, paste the whole file `supabase/schema.sql`, press **Run**. This creates the tables, the leaderboard function and the security rules.
+3. Open **Project Settings > API** and copy:
+   - **Project URL**
+   - **anon public** key
+   - **service_role** key (secret: only ever goes into Vercel's environment variables)
+4. Real-time: Broadcast works by default. If you changed Realtime settings, make sure public access is allowed (**Project Settings > Realtime**). Without Realtime the game still works using polling (updates may take up to about 5 seconds).
+
+## 2. Put the project on GitHub
+
+Create a repository and push this folder (including `public/logos`). `.env` files are ignored by git on purpose.
+
+## 3. Deploy on Vercel
+
+1. https://vercel.com > **Add New > Project** > import the GitHub repository. Framework is detected as **Next.js**; leave build settings as they are (`npm run build`).
+2. Before pressing Deploy, add **Environment Variables** (see `.env.example`):
+
+| Name | Value |
+|---|---|
+| `HOST_KEY` | a long random password (this is how you sign in on `/host`) |
+| `SUPABASE_URL` | Project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | service_role key |
+| `NEXT_PUBLIC_SUPABASE_URL` | Project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | anon public key |
+
+3. **Deploy.** Optionally set **Settings > Functions > Function Region** to the region closest to your Supabase project (this makes every request faster).
+4. Open `https://YOUR-PROJECT.vercel.app/host`, type the host key, and project that page. The QR code contains the public address, so phones join over any Wi-Fi or mobile data.
+   Admin image preview: `https://YOUR-PROJECT.vercel.app/admin` (same host key).
+
+If you use a custom domain, open `/host` on that domain (or set `PUBLIC_URL`).
+
+## Run on your laptop
+
+```powershell
+npm install
+copy .env.example .env.local     # fill in the Supabase values and a HOST_KEY (HOST_KEY may stay empty locally)
+npm run dev                      # http://localhost:3000/host
+```
+
+No Supabase yet? `npm run dev:memory` runs everything in memory (one laptop only, data lost on restart). Phones on the same Wi-Fi can scan the QR code from `http://<laptop-ip>:3000/host`.
+Never use memory mode on Vercel (it refuses to start there).
+
+## Your images
+
+They live in `public/logos` exactly as before (unchanged, byte for byte). Matching rule is unchanged too: `01-github.png`, or any file starting with `01-` (so your `.png.png` files work).
+To change an image: replace the file, commit and push; Vercel redeploys and the build refreshes `src/server/logo-manifest.ts` automatically (`npm run manifest` does it by hand).
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `build` / `start` | Next.js development / production build / production server |
+| `npm test` | Plays a full 70-player game against the real API route handlers with an in-memory database (about 1.5 minutes) |
+| `npm run simulate` | Same game over HTTP against any server: `URL=https://your-app.vercel.app HOST_KEY=... npm run simulate 70` |
+| `npm run typecheck` | TypeScript check |
+
+## Event-day notes
+
+- Open `/host` a few minutes early and check the QR code with your own phone.
+- Players poll lightly (about one request every 5 seconds each, plus one at every question change). 70 players is far below Vercel/Supabase free limits.
+- Vercel's free "Hobby" plan is meant for personal, non-commercial projects; a student community event is normally fine, but check Vercel's current terms.
+- Do not delete the Supabase project during the event. Old games are cleaned up automatically after 36 hours.

@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --ink: #050816; --deep: #0a1030; --blue: #3b82f6; --cyan: #22d3ee; --violet: #8b5cf6; --pink: #f472b6;
+  --gold: #fbbf24; --ok: #22c55e; --bad: #f43f5e;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+}
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--ink); color: #fff; overflow: hidden; overscroll-behavior: none;
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+}
+input { user-select: text; -webkit-user-select: text; }
+/* Heavy, condensed "game show" headings (Bahnschrift ships with Windows 10+, others fall back cleanly) */
+.display { font-family: Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; font-weight: 800; letter-spacing: -.01em; }
+
+/* ---------- backdrop ---------- */
+.stage-bg { position: relative; background: linear-gradient(160deg, #060b24 0%, #0a1030 55%, #120a38 100%); overflow: hidden; isolation: isolate; }
+.stage-bg::before, .stage-bg::after {
+  content: ''; position: absolute; z-index: -1; width: 70vmax; height: 70vmax; border-radius: 50%; will-change: transform;
+}
+.stage-bg::before { top: -35vmax; left: -25vmax; background: radial-gradient(closest-side, rgba(59,130,246,.38), transparent); animation: drift1 22s ease-in-out infinite alternate; }
+.stage-bg::after  { bottom: -40vmax; right: -25vmax; background: radial-gradient(closest-side, rgba(139,92,246,.36), transparent); animation: drift2 26s ease-in-out infinite alternate; }
+.grid-lines {
+  position: absolute; inset: 0; z-index: -1; opacity: .35; pointer-events: none;
+  background-image: linear-gradient(rgba(120,140,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(120,140,255,.07) 1px, transparent 1px);
+  background-size: 48px 48px; mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%); -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%);
+}
+@keyframes drift1 { to { transform: translate3d(14vmax, 10vmax, 0) scale(1.1); } }
+@keyframes drift2 { to { transform: translate3d(-12vmax, -9vmax, 0) scale(1.08); } }
+
+/* ---------- surfaces ---------- */
+.glass {
+  background: linear-gradient(145deg, rgba(255,255,255,.10), rgba(255,255,255,.04));
+  border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 12px 40px rgba(5,10,50,.5), inset 0 1px 0 rgba(255,255,255,.16);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.neon-text { background: linear-gradient(90deg, #67e8f9, #818cf8 45%, #f472b6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.gold-text { background: linear-gradient(180deg, #fff3b0, #fbbf24 55%, #f59e0b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ---------- buttons ---------- */
+.btn-neon {
+  position: relative; overflow: hidden; color: #fff; font-weight: 800;
+  background: linear-gradient(100deg, #2563eb, #7c3aed 60%, #db2777);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.18) inset, 0 8px 30px rgba(99,102,241,.5);
+  transition: transform .18s var(--ease-out), box-shadow .25s, filter .2s;
+}
+.btn-neon::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); transform: translateX(-120%); }
+.btn-neon:hover:not(:disabled) { transform: translateY(-2px) scale(1.015); box-shadow: 0 0 0 1px rgba(255,255,255,.3) inset, 0 12px 44px rgba(124,58,237,.7); }
+.btn-neon:hover:not(:disabled)::after { transform: translateX(120%); transition: transform .7s var(--ease-out); }
+.btn-neon:active:not(:disabled) { transform: scale(.97); filter: brightness(1.1); }
+.btn-neon:disabled { opacity: .4; }
+.btn-ghost { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); transition: background .2s, transform .15s; }
+.btn-ghost:hover { background: rgba(255,255,255,.16); } .btn-ghost:active { transform: scale(.96); }
+
+/* ---------- logo stage (3D depth) ---------- */
+.stage-3d { perspective: 1100px; perspective-origin: 50% 40%; }
+.logo-card {
+  position: relative; background: #fff; border-radius: 28px; transform-style: preserve-3d; will-change: transform;
+  box-shadow: 0 0 0 3px rgba(255,255,255,.9), 0 0 60px rgba(99,102,241,.65), 0 40px 70px rgba(2,6,40,.7);
+  animation: logoIn .85s var(--ease-out) both, sway 7s ease-in-out .9s infinite alternate;
+}
+.logo-card::before { /* soft reflection sheen */
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255,255,255,0) 40%, rgba(120,140,255,.16) 50%, rgba(255,255,255,0) 60%);
+}
+.logo-card img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.logo-halo { position: absolute; inset: -6%; border-radius: 40px; z-index: -1; opacity: .85; filter: blur(22px);
+  background: conic-gradient(from 0deg, #22d3ee, #8b5cf6, #f472b6, #22d3ee); animation: spin 9s linear infinite; }
+.logo-shadow { position: absolute; left: 12%; right: 12%; bottom: -3%; height: 6%; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.6), transparent); }
+@keyframes logoIn { 0% { opacity: 0; transform: translateZ(-300px) rotateY(-55deg) rotateX(14deg) scale(.55); } 60% { opacity: 1; } 100% { opacity: 1; transform: translateZ(0) rotateY(-6deg) rotateX(3deg) scale(1); } }
+@keyframes sway { from { transform: rotateY(-7deg) rotateX(3deg) translateY(0); } to { transform: rotateY(7deg) rotateX(1deg) translateY(-6px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- transitions & feedback ---------- */
+.anim-pop { animation: pop .45s var(--ease-out) both; }
+.anim-slide { animation: slideUp .5s var(--ease-out) both; }
+.anim-fade { animation: fade .4s ease-out both; }
+.anim-tick { display: inline-block; animation: tick .5s var(--ease-out); }
+.anim-glow { animation: glow 2.6s ease-in-out infinite; }
+.anim-success { animation: success .6s var(--ease-out) both; }
+.anim-shake { animation: shake .5s cubic-bezier(.36,.07,.19,.97) both; }
+.anim-float { animation: floaty 3.2s ease-in-out infinite; }
+.anim-bar { transform-origin: bottom; animation: growUp 1.1s var(--ease-out) both; }
+.anim-drop { animation: drop .9s cubic-bezier(.34,1.56,.64,1) both; }
+.anim-pulse-red { animation: pulseRed .8s ease-in-out infinite; }
+.shimmer { background-size: 200% 100%; animation: shimmer 3s linear infinite; }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0 } 70% { transform: scale(1.06) } 100% { transform: scale(1); opacity: 1 } }
+@keyframes slideUp { from { transform: translateY(26px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes tick { 0% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes glow { 0%,100% { box-shadow: 0 0 24px rgba(34,211,238,.35), 0 12px 40px rgba(5,10,50,.5) } 50% { box-shadow: 0 0 60px rgba(139,92,246,.75), 0 12px 40px rgba(5,10,50,.5) } }
+@keyframes success { 0% { transform: scale(.94); } 45% { transform: scale(1.07); } 100% { transform: scale(1); } }
+@keyframes shake { 10%,90% { transform: translateX(-2px) } 20%,80% { transform: translateX(4px) } 30%,50%,70% { transform: translateX(-7px) } 40%,60% { transform: translateX(7px) } }
+@keyframes floaty { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+@keyframes growUp { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes drop { 0% { transform: translateY(-120px) scale(.4); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes pulseRed { 0%,100% { color: #fb7185 } 50% { color: #fff } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.rays { position: absolute; inset: -50%; z-index: -1; opacity: .22; animation: spin 40s linear infinite;
+  background: repeating-conic-gradient(from 0deg, rgba(251,191,36,.9) 0 6deg, transparent 6deg 24deg); mask-image: radial-gradient(circle, #000 5%, transparent 55%); -webkit-mask-image: radial-gradient(circle, #000 5%, transparent 55%); }
+.row-move { transition: transform .8s var(--ease-out), background .4s; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

@@ -26,7 +26,7 @@ export function GET(req: Request, ctx: { params: Promise<{ n: string }> }) {
     if (!img) return notFound();
     let bytes: Buffer;
     try {
-      bytes = img.clean ? await cleanFrame(img.file) : await hiddenFrame(img.file, img.effect, img.seed, img.step, FRAME_STEPS);
+      bytes = img.clean ? await cleanFrame(img.file) : await hiddenFrame(img.file, img.cleanFile, img.effect, img.seed, img.step, FRAME_STEPS);
     } catch (e) {
       console.error('[img]', e);
       return notFound();

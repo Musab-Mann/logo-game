@@ -9,12 +9,12 @@ import { FRAME_H as H, FRAME_W as W } from '../frames';
 import type { Effect } from '../types';
 
 /** How hard the logo is to read.
- *  clear:   how clear the logo gets by the last second (1 = perfectly clear; only the reveal shows it clean).
+ *  curve:   how slowly the picture clears (higher = stays hidden longer). The last step is always the complete logo.
  *  grayFrom/grayTo: grey until `grayFrom` of the timer, full colour at `grayTo` (colour is a big clue).
  *  blocks:  pixel effect, blocks across at the start.        grid: tiles effect, grid x grid scrambled tiles.
  *  zoom:    close-up effect, starting magnification.          silFrom: shadow effect, when the real picture fades in.
  *  blur:    shadow effect, how out of focus it starts; it also starts turned and rotates upright as it sharpens. */
-export const TUNING = { clear: 0.85, grayFrom: 0.45, grayTo: 0.8, blocks: 6, grid: 4, zoom: 4.5, silFrom: 0.45, blur: 22 } as const;
+export const TUNING = { curve: 1.3, grayFrom: 0.45, grayTo: 0.8, blocks: 6, grid: 4, zoom: 4.5, silFrom: 0.45, blur: 22 } as const;
 
 type Buf = Uint8ClampedArray; // RGB, W x H
 interface Layers { base: Buf; gray: Buf; sil: Buf; fit: { x: number; y: number; w: number; h: number } }
@@ -55,12 +55,13 @@ function remember<T>(m: Map<string, Promise<T>>, key: string, make: () => Promis
 function layers(file: string): Promise<Layers> {
   return remember(layerCache, file, async () => {
     const src = await fs.readFile(path.join(process.cwd(), 'public', 'logos', file));
-    const meta = await sharp(src).metadata();
+    const open = () => sharp(src, file.toLowerCase().endsWith('.svg') ? { density: 600 } : {}); // vector logos: render sharp
+    const meta = await open().metadata();
     const pad = Math.round(Math.min(W, H) * 0.05);
     const s = Math.min((W - 2 * pad) / (meta.width || 1), (H - 2 * pad) / (meta.height || 1));
     const fw = Math.max(1, Math.round((meta.width || 1) * s)), fh = Math.max(1, Math.round((meta.height || 1) * s));
     const fx = Math.round((W - fw) / 2), fy = Math.round((H - fh) / 2);
-    const raw = await sharp(src).resize(fw, fh, { fit: 'fill' }).flatten({ background: '#ffffff' })
+    const raw = await open().resize(fw, fh, { fit: 'fill' }).flatten({ background: '#ffffff' })
       .extend({ top: fy, bottom: H - fh - fy, left: fx, right: W - fw - fx, background: '#ffffff' })
       .removeAlpha().raw().toBuffer();
     const base = new Uint8ClampedArray(raw.buffer, raw.byteOffset, W * H * 3).slice();
@@ -145,9 +146,9 @@ function tilesFor(n: number, seed: number) {
 /** One hidden frame at progress p (0 = question start, 1 = time up). */
 function renderHidden(L: Layers, effect: Effect, seed: number, p: number): Buf {
   const lv = TUNING;
-  const c = lv.clear * Math.pow(p, 1.15); // clarity, never 1 before the reveal
+  const c = Math.pow(p, lv.curve); // clarity: 0 at the start, 1 (complete) at the last step
   const col = smooth(lv.grayFrom, lv.grayTo, p);
-  const mix = effect === 'silhouette' ? smooth(lv.silFrom, Math.min(1, lv.silFrom + 0.4), p) * lv.clear : 1;
+  const mix = effect === 'silhouette' ? smooth(lv.silFrom, Math.min(1, lv.silFrom + 0.4), p) : 1;
 
   // the source picture at this moment: grey -> colour (shadow: flat shape -> picture)
   const comp = new Uint8ClampedArray(W * H * 3);
@@ -195,7 +196,7 @@ function renderHidden(L: Layers, effect: Effect, seed: number, p: number): Buf {
     if (k > 1.05) { sw = Math.max(2, Math.round(W / k)); sh = Math.max(2, Math.round(H / k)); src = shrink(comp, sw, sh); }
     const r = rng(seed ^ 0x51ed27);
     const spin = (r() < 0.5 ? -1 : 1) * lerp(110, 180, r()) * (Math.PI / 180);
-    const turn = smooth(0, 1, c / lv.clear), scale = lerp(0.78, 1, turn);
+    const turn = smooth(0, 1, c), scale = lerp(0.78, 1, turn);
     fill(out, 255, 255, 255);
     drawRect(out, src, sw, sh, 0, 0, sw, sh, W / 2, H / 2, W * scale, H * scale, spin * (1 - turn));
   }
@@ -205,12 +206,14 @@ function renderHidden(L: Layers, effect: Effect, seed: number, p: number): Buf {
 const jpeg = (b: Buf, quality: number) =>
   sharp(Buffer.from(b.buffer, b.byteOffset, b.byteLength), { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality, mozjpeg: true }).toBuffer();
 
-/** JPEG of hidden step `step` (0..steps-1) of a logo. Step k is drawn at progress k/steps: never ahead of the clock. */
-export function hiddenFrame(file: string, effect: Effect, seed: number, step: number, steps: number): Promise<Buffer> {
-  return remember(frameCache, `${file}|${effect}|${seed}|${step}/${steps}`, async () => jpeg(renderHidden(await layers(file), effect, seed, step / steps), 72), FRAME_CACHE_MAX);
+/** JPEG of step `step` (0..steps-1) of a logo: 0 is the most hidden, and the last step is the complete, correct
+ *  logo (the real unbroken logo when `cleanFile` exists, otherwise the full picture), so it visibly comes together. */
+export function hiddenFrame(file: string, cleanFile: string | null, effect: Effect, seed: number, step: number, steps: number): Promise<Buffer> {
+  if (step >= steps - 1) return cleanFrame(cleanFile ?? file);
+  return remember(frameCache, `${file}|${effect}|${seed}|${step}/${steps}`, async () => jpeg(renderHidden(await layers(file), effect, seed, step / (steps - 1)), 72), FRAME_CACHE_MAX);
 }
 
-/** JPEG of the clean logo on the same card, for the reveal. */
+/** JPEG of a logo file on the same card, as it is (the reveal shows the clean logo when there is one). */
 export function cleanFrame(file: string): Promise<Buffer> {
   return remember(frameCache, `${file}|clean`, async () => jpeg((await layers(file)).base, 86), FRAME_CACHE_MAX);
 }

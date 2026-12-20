@@ -82,6 +82,13 @@ npm run dev                      # http://localhost:3000/host
 No Supabase yet? `npm run dev:memory` runs everything in memory (one laptop only, data lost on restart). Phones on the same Wi-Fi can scan the QR code from `http://<laptop-ip>:3000/host`.
 Never use memory mode on Vercel (it refuses to start there).
 
+## Clean logos (the picture the pieces come together into)
+
+Put the real, unbroken logos in `public/logos/clean`, named like the broken ones (`01-github.png`, `02-microsoft.svg`…;
+PNG, JPG, WebP or SVG, a transparent or white background works best). The last step of the timer and the reveal then
+show the clean logo, so the broken pieces visibly come together into the real thing. A logo without a clean version
+ends on its broken picture. `/admin` shows which ones are present.
+
 ## Your images
 
 They live in `public/logos` exactly as before (unchanged, byte for byte). Matching rule is unchanged too: `01-github.png`, or any file starting with `01-` (so your `.png.png` files work).

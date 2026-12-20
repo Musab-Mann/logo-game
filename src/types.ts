@@ -31,4 +31,6 @@ export interface AnswerResult {
 }
 export interface LogoSlot {
   index: number; expected: string; displayName: string; file: string | null; url: string | null; v?: number | string;
+  /** The real, unbroken logo (public/logos/clean), shown at the end of the timer and at the reveal. */
+  clean?: string | null;
 }

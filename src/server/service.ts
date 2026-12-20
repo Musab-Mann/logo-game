@@ -219,7 +219,7 @@ export async function hostAction(ctx: Ctx, code: unknown, action: unknown) {
 // ------------------------------------------------------------------ images
 export type ImageRequest =
   | { file: string; clean: true }
-  | { file: string; clean: false; effect: Effect; seed: number; step: number };
+  | { file: string; cleanFile: string | null; clean: false; effect: Effect; seed: number; step: number };
 const EFFECTS_OK: Effect[] = ['pixel', 'tiles', 'zoom', 'silhouette'];
 /** What /img/N may show this caller (N = question number in this game), or null when it is not allowed yet.
  *  `step` = a hidden step (0..FRAME_STEPS-1), or null for the clean logo. The host may load anything; without a
@@ -229,20 +229,21 @@ export async function imageFor(ctx: Ctx, input: { code: unknown; n: number; step
   if (!Number.isInteger(n) || n < 1 || n > TOTAL) return null;
   const game = validCode(input.code) ? await ctx.db.getGameByCode(input.code) : null;
   if (!game) {
-    const file = isHost ? LOGO_MANIFEST[n - 1]?.file : null;
-    if (!file) return null;
-    if (step == null) return { file, clean: true };
+    const l = isHost ? LOGO_MANIFEST[n - 1] : null;
+    if (!l?.file) return null;
+    if (step == null) return { file: l.clean ?? l.file, clean: true };
     const effect = EFFECTS_OK.includes(input.effect as Effect) ? (input.effect as Effect) : 'pixel';
-    return { file, clean: false, effect, seed: Number(input.seed) || n, step };
+    return { file: l.file, cleanFile: l.clean, clean: false, effect, seed: Number(input.seed) || n, step };
   }
   const tl = timeline(game, ctx.now());
   if (!isHost && (game.status === 'closed' || !(step == null ? cleanAllowed(tl, n) : frameAllowed(tl, n, step)))) return null;
-  const file = LOGO_MANIFEST[logoOf(game, n - 1)]?.file;
-  if (!file) return null;
+  const l = LOGO_MANIFEST[logoOf(game, n - 1)];
+  if (!l?.file) return null;
   const q = game.questions?.[n - 1];
-  return step == null ? { file, clean: true } : { file, clean: false, effect: q?.effect ?? 'pixel', seed: q?.seed ?? n, step };
+  return step == null ? { file: l.clean ?? l.file, clean: true }
+    : { file: l.file, cleanFile: l.clean, clean: false, effect: q?.effect ?? 'pixel', seed: q?.seed ?? n, step };
 }
 export const adminLogos = (): LogoSlot[] => LOGO_MANIFEST.map((l) => ({
-  index: l.index, expected: l.expected, displayName: l.displayName, file: l.file, v: l.v,
+  index: l.index, expected: l.expected, displayName: l.displayName, file: l.file, v: l.v, clean: l.clean,
   url: l.file ? `/logos/${encodeURIComponent(l.file)}?v=${l.v}` : null,
 }));

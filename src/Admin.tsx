@@ -47,7 +47,7 @@ export default function Admin() {
           <input type="range" min={0} max={100} value={at} onChange={(e) => setAt(Number(e.target.value))} disabled={effect === 'none'} className="flex-1" />
           <span className="w-12 text-right tabular-nums">{at}%</span>
         </label>
-        <span className="text-sm text-white/50">In a game every question gets a random effect; the logo order is shuffled too.</span>
+        <span className="text-sm text-white/50">In a game every question gets a random effect; the logo order is shuffled too. At 100% you see the last step: the clean logo when there is one.</span>
       </div>
       {error && <div className="mb-4 rounded-xl bg-rose-600/30 p-4">{error}</div>}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -65,6 +65,9 @@ export default function Admin() {
                 : <div className="p-4 text-center text-amber-200">⚠ Missing<br /><span className="text-sm">Add <b>{s.expected}</b><br />(.png, .jpg or .webp)</span></div>}
             </div>
             <div className="mt-2 text-center text-sm text-white/70">Answer: <b className="text-white">{s.displayName}</b></div>
+            <div className={`mt-1 text-center text-xs ${s.clean ? 'text-emerald-300' : 'text-amber-300'}`}>
+              {s.clean ? `Clean logo: ${s.clean.replace(/^clean\//, '')}` : `No clean logo (add logos/clean/${s.expected.replace(/\.png$/, '')}.png or .svg)`}
+            </div>
           </div>
         ))}
       </div>
